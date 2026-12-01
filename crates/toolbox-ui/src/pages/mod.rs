@@ -1,4 +1,8 @@
+pub mod about;
+pub mod appearance;
 pub mod broadcast;
+pub mod command;
+pub mod dll;
 pub mod other;
 pub mod process;
 

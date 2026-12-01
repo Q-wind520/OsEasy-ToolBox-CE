@@ -10,6 +10,8 @@ pub enum UiMessage {
 pub struct AppState {
     pub toast: Option<String>,
     pub confirm_autodesk_rename: bool,
+    pub teacher_ip: String,
+    pub full_command: String,
     pub rx: Receiver<UiMessage>,
 }
 
@@ -18,6 +20,8 @@ impl AppState {
         Self {
             toast: None,
             confirm_autodesk_rename: false,
+            teacher_ip: String::new(),
+            full_command: String::new(),
             rx,
         }
     }

@@ -65,6 +65,10 @@ impl eframe::App for ToolboxApp {
             0 => crate::pages::process::ui(ui, &mut self.state, &self.ops),
             1 => crate::pages::other::ui(ui, &mut self.state, &self.ops),
             2 => crate::pages::broadcast::ui(ui, &mut self.state, &self.ops),
+            3 => crate::pages::command::ui(ui, &mut self.state, &self.ops),
+            4 => crate::pages::dll::ui(ui, &mut self.state, &self.ops),
+            5 => crate::pages::appearance::ui(ui, &mut self.state, &mut self.ops),
+            6 => crate::pages::about::ui(ui, &mut self.state, &self.ops),
             _ => {
                 ui.label(format!("页面：{}（功能实现中）", TABS[self.selected]));
             }
