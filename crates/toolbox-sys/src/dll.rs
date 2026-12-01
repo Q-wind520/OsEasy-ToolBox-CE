@@ -14,11 +14,31 @@ pub struct DllSpec {
 
 pub fn dll_functions() -> [DllSpec; 5] {
     [
-        DllSpec { relative_path: r"x64\easyusbctrl.dll", symbol: "EasyUsb_StopWorking", func: DllFunc::UsbStop },
-        DllSpec { relative_path: r"x64\easyusbctrl.dll", symbol: "EasyUsb_StartWorking", func: DllFunc::UsbStart },
-        DllSpec { relative_path: r"x64\easyusbctrl.dll", symbol: "EasyUsb_IsWorking", func: DllFunc::UsbIsWorking },
-        DllSpec { relative_path: r"x64\OeNetlimit.dll", symbol: "DisableInternet", func: DllFunc::NetDisable },
-        DllSpec { relative_path: r"x64\OeNetlimit.dll", symbol: "EnableNet", func: DllFunc::NetEnable },
+        DllSpec {
+            relative_path: r"x64\easyusbctrl.dll",
+            symbol: "EasyUsb_StopWorking",
+            func: DllFunc::UsbStop,
+        },
+        DllSpec {
+            relative_path: r"x64\easyusbctrl.dll",
+            symbol: "EasyUsb_StartWorking",
+            func: DllFunc::UsbStart,
+        },
+        DllSpec {
+            relative_path: r"x64\easyusbctrl.dll",
+            symbol: "EasyUsb_IsWorking",
+            func: DllFunc::UsbIsWorking,
+        },
+        DllSpec {
+            relative_path: r"x64\OeNetlimit.dll",
+            symbol: "DisableInternet",
+            func: DllFunc::NetDisable,
+        },
+        DllSpec {
+            relative_path: r"x64\OeNetlimit.dll",
+            symbol: "EnableNet",
+            func: DllFunc::NetEnable,
+        },
     ]
 }
 
@@ -35,15 +55,24 @@ pub fn call_dll(dll_path: &Path, func: DllFunc) -> Result<DllResult> {
 
     unsafe {
         // SAFETY: DLL 路径来自配置，加载失败立即返回；句柄在离开作用域前释放。
-        let module = LoadLibraryW(&module_path).map_err(|e| crate::util::map_win32("LoadLibraryW", e))?;
+        let module =
+            LoadLibraryW(&module_path).map_err(|e| crate::util::map_win32("LoadLibraryW", e))?;
         let address = GetProcAddress(module, symbol);
         if address.is_none() {
             let _ = FreeLibrary(module);
-            return Err(ToolError::Win32 { op: spec.symbol, code: 127 });
+            return Err(ToolError::Win32 {
+                op: spec.symbol,
+                code: 127,
+            });
         }
         let address = match address {
             Some(a) => a,
-            None => return Err(ToolError::Win32 { op: spec.symbol, code: 127 }),
+            None => {
+                return Err(ToolError::Win32 {
+                    op: spec.symbol,
+                    code: 127,
+                })
+            }
         };
 
         let outcome = if func == DllFunc::UsbIsWorking {
@@ -52,7 +81,10 @@ pub fn call_dll(dll_path: &Path, func: DllFunc) -> Result<DllResult> {
             let mut output: u32 = 0;
             let code = function(&mut output);
             if code != 0 {
-                Err(ToolError::Win32 { op: spec.symbol, code })
+                Err(ToolError::Win32 {
+                    op: spec.symbol,
+                    code,
+                })
             } else {
                 Ok(DllResult::U32(output))
             }
@@ -61,7 +93,10 @@ pub fn call_dll(dll_path: &Path, func: DllFunc) -> Result<DllResult> {
             let function: NoArgFn = std::mem::transmute(address);
             let code = function();
             if code != 0 {
-                Err(ToolError::Win32 { op: spec.symbol, code })
+                Err(ToolError::Win32 {
+                    op: spec.symbol,
+                    code,
+                })
             } else {
                 Ok(DllResult::I32(code))
             }
@@ -82,11 +117,31 @@ mod tests {
         assert_eq!(
             dll_functions(),
             [
-                DllSpec { relative_path: r"x64\easyusbctrl.dll", symbol: "EasyUsb_StopWorking", func: DllFunc::UsbStop },
-                DllSpec { relative_path: r"x64\easyusbctrl.dll", symbol: "EasyUsb_StartWorking", func: DllFunc::UsbStart },
-                DllSpec { relative_path: r"x64\easyusbctrl.dll", symbol: "EasyUsb_IsWorking", func: DllFunc::UsbIsWorking },
-                DllSpec { relative_path: r"x64\OeNetlimit.dll", symbol: "DisableInternet", func: DllFunc::NetDisable },
-                DllSpec { relative_path: r"x64\OeNetlimit.dll", symbol: "EnableNet", func: DllFunc::NetEnable },
+                DllSpec {
+                    relative_path: r"x64\easyusbctrl.dll",
+                    symbol: "EasyUsb_StopWorking",
+                    func: DllFunc::UsbStop
+                },
+                DllSpec {
+                    relative_path: r"x64\easyusbctrl.dll",
+                    symbol: "EasyUsb_StartWorking",
+                    func: DllFunc::UsbStart
+                },
+                DllSpec {
+                    relative_path: r"x64\easyusbctrl.dll",
+                    symbol: "EasyUsb_IsWorking",
+                    func: DllFunc::UsbIsWorking
+                },
+                DllSpec {
+                    relative_path: r"x64\OeNetlimit.dll",
+                    symbol: "DisableInternet",
+                    func: DllFunc::NetDisable
+                },
+                DllSpec {
+                    relative_path: r"x64\OeNetlimit.dll",
+                    symbol: "EnableNet",
+                    func: DllFunc::NetEnable
+                },
             ]
         );
     }
@@ -94,9 +149,9 @@ mod tests {
     #[test]
     #[ignore = "需要真实学生端 DLL 与管理员权限"]
     fn net_enable_works_against_real_dll() {
+        use crate::WinPlatform;
         use std::path::Path;
         use toolbox_core::Platform;
-        use crate::WinPlatform;
         let dll = Path::new(toolbox_core::DEFAULT_STUDENT_PATH).join(r"x64\OeNetlimit.dll");
         match WinPlatform.call_dll(&dll, DllFunc::NetEnable) {
             Ok(_) => {}

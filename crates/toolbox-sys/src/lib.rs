@@ -2,8 +2,8 @@
 // 所有 Win32 / DLL 调用都必须在这里包装成安全函数后再暴露给上层。
 
 pub mod admin;
-pub mod dll;
 pub mod command;
+pub mod dll;
 pub mod hotkey;
 pub mod process;
 pub mod registry;
@@ -106,10 +106,7 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(
-            args,
-            vec!["/C", r"C:\Users\Administrator\prod\d.bat"]
-        );
+        assert_eq!(args, vec!["/C", r"C:\Users\Administrator\prod\d.bat"]);
     }
 
     #[test]

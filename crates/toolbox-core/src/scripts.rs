@@ -13,7 +13,9 @@ pub enum ScriptKind {
 }
 
 pub fn script_names() -> [&'static str; 6] {
-    ["k.bat", "d.bat", "temp.bat", "kv2.bat", "net.bat", "usb.bat"]
+    [
+        "k.bat", "d.bat", "temp.bat", "kv2.bat", "net.bat", "usb.bat",
+    ]
 }
 
 pub fn script_content(
@@ -108,7 +110,12 @@ mod tests {
             true,
             true,
         );
-        assert!(content.contains(r#"cd /D "C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\""#), "{content}");
+        assert!(
+            content.contains(
+                r#"cd /D "C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\""#
+            ),
+            "{content}"
+        );
         assert!(content.contains("del /F /S LockKeyboard.dll"), "{content}");
         assert!(content.contains("del /F /S MultiClient.exe"), "{content}");
         assert!(content.contains("shutdown /l"), "{content}");

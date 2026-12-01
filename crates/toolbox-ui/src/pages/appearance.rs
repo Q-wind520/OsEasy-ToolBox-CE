@@ -12,7 +12,9 @@ thread_local! {
 }
 
 fn pick_file(filter: &str) -> Option<PathBuf> {
-    rfd::FileDialog::new().add_filter(filter, &[filter]).pick_file()
+    rfd::FileDialog::new()
+        .add_filter(filter, &[filter])
+        .pick_file()
 }
 
 pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &mut Ops<WinPlatform>) {

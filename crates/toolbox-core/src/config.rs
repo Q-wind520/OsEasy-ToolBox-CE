@@ -10,7 +10,11 @@ pub const DEFAULT_STUDENT_PATH: &str =
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
-    #[serde(default, rename = "first_launch_time", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "first_launch_time",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub first_launch_time: Option<String>,
     #[serde(default, rename = "yiyanPath", skip_serializing_if = "Option::is_none")]
     pub yiyan_path: Option<PathBuf>,
@@ -24,7 +28,11 @@ pub struct Config {
     pub student_exe_name: String,
     #[serde(default, rename = "studentPath_have_been_modified")]
     pub student_path_modified: bool,
-    #[serde(default, rename = "studentClientVer", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "studentClientVer",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub student_client_ver: Option<u16>,
 }
 
@@ -130,8 +138,8 @@ mod tests {
 
     #[test]
     fn legacy_json_migrates_canonical_keys_and_types() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/legacy_config.json");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/legacy_config.json");
         let raw = match std::fs::read_to_string(&fixture) {
             Ok(v) => v,
             Err(e) => panic!("fixture read failed: {e}"),

@@ -8,7 +8,16 @@ use windows::Win32::System::Services::{
 
 use crate::util::map_win32;
 
-fn open_service(name: &str, access: u32) -> std::result::Result<(windows::Win32::System::Services::SC_HANDLE, windows::Win32::System::Services::SC_HANDLE), Error> {
+fn open_service(
+    name: &str,
+    access: u32,
+) -> std::result::Result<
+    (
+        windows::Win32::System::Services::SC_HANDLE,
+        windows::Win32::System::Services::SC_HANDLE,
+    ),
+    Error,
+> {
     unsafe {
         // SAFETY: 本地机器名与数据库名传 null 是 OpenSCManagerW 的合法用法。
         let manager = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)?;
@@ -32,7 +41,8 @@ pub fn service_status(name: &str) -> Result<ServiceStatus> {
     unsafe {
         // SAFETY: SERVICE_STATUS 是纯数据结构的零初始化，句柄来自 OpenServiceW。
         let mut status: windows::Win32::System::Services::SERVICE_STATUS = std::mem::zeroed();
-        let queried = QueryServiceStatus(service, &mut status).map_err(|e| map_win32("QueryServiceStatus", e));
+        let queried = QueryServiceStatus(service, &mut status)
+            .map_err(|e| map_win32("QueryServiceStatus", e));
         let _ = CloseServiceHandle(service);
         let _ = CloseServiceHandle(manager);
         queried?;
@@ -45,8 +55,9 @@ pub fn service_status(name: &str) -> Result<ServiceStatus> {
 }
 
 pub fn set_service(name: &str, start: bool) -> Result<()> {
-    let (manager, service) = open_service(name, SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS)
-        .map_err(|e| map_win32("OpenServiceW", e))?;
+    let (manager, service) =
+        open_service(name, SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS)
+            .map_err(|e| map_win32("OpenServiceW", e))?;
     let outcome = unsafe {
         // SAFETY: 句柄来自 OpenServiceW，状态结构为零初始化的纯数据。
         if start {

@@ -106,8 +106,8 @@ pub fn parse_log_file(path: &Path) -> Result<Vec<String>> {
                 *byte = b'#';
             }
         }
-        let text = String::from_utf8(command)
-            .map_err(|e| ToolError::InvalidCommand(e.to_string()))?;
+        let text =
+            String::from_utf8(command).map_err(|e| ToolError::InvalidCommand(e.to_string()))?;
         if !text.is_empty() {
             result.push(text);
         }
@@ -199,8 +199,8 @@ mod tests {
 
     #[test]
     fn log_file_extracts_command_from_gbk_line() {
-        let log = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/screenrender_gbk.log");
+        let log =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/screenrender_gbk.log");
         let lines = match parse_log_file(&log) {
             Ok(v) => v,
             Err(e) => panic!("log parse failed: {e}"),

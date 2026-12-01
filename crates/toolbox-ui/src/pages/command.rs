@@ -2,7 +2,7 @@ use std::net::{Ipv4Addr, UdpSocket};
 use std::path::Path;
 
 use eframe::egui;
-use toolbox_core::{parse_log_file, BroadcastCommand, Ops, TEMPLATE, SCRIPT_DIR};
+use toolbox_core::{parse_log_file, BroadcastCommand, Ops, SCRIPT_DIR, TEMPLATE};
 use toolbox_sys::WinPlatform;
 
 use crate::state::{AppState, UiMessage};

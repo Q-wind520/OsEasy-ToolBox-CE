@@ -24,16 +24,23 @@ pub fn screenshot(path: &Path) -> Result<()> {
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(memory);
             let _ = ReleaseDC(None, screen);
-            return Err(ToolError::Win32 { op: "BitBlt", code: -1 });
+            return Err(ToolError::Win32 {
+                op: "BitBlt",
+                code: -1,
+            });
         }
 
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader = BITMAPINFOHEADER::default();
-        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = width;
-        info.bmiHeader.biHeight = height;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: height,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         let lines = GetDIBits(
             memory,
@@ -50,7 +57,10 @@ pub fn screenshot(path: &Path) -> Result<()> {
         let _ = ReleaseDC(None, screen);
 
         if lines == 0 {
-            return Err(ToolError::Win32 { op: "GetDIBits", code: -1 });
+            return Err(ToolError::Win32 {
+                op: "GetDIBits",
+                code: -1,
+            });
         }
         write_bmp(path, width, height, &pixels)?;
     }

@@ -68,9 +68,7 @@ mod tests {
     #[test]
     fn error_message_shows_offending_text() {
         let mut state = state();
-        state.push_message(UiMessage::Error(ToolError::InvalidCommand(
-            "坏命令".into(),
-        )));
+        state.push_message(UiMessage::Error(ToolError::InvalidCommand("坏命令".into())));
         assert!(state.toast.as_deref().unwrap_or("").contains("坏命令"));
     }
 

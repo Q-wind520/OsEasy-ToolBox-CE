@@ -53,7 +53,11 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &Ops<WinPlatform>) {
     ui.separator();
     if ui.button("恢复所有备份文件").clicked() {
         let backup = ops.config.student_path.join("ScreenRender_Y.exe");
-        report(state, ops.platform.rename(&backup, &ops.config.student_path.join("ScreenRender.exe")));
+        report(
+            state,
+            ops.platform
+                .rename(&backup, &ops.config.student_path.join("ScreenRender.exe")),
+        );
     }
     if ui.button("注册 V2 击杀脚本").clicked() {
         report(state, ops.register_sticky_key(ScriptKind::Kv2));

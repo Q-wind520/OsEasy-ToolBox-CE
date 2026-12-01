@@ -1,5 +1,9 @@
 pub fn default_student_paths() -> [&'static str; 3] {
-    ["LissHelper.exe", "MultiClient.exe", "MouseKeyBoradControl.exe"]
+    [
+        "LissHelper.exe",
+        "MultiClient.exe",
+        "MouseKeyBoradControl.exe",
+    ]
 }
 
 pub fn guess_version(exe_name: &str) -> Option<u16> {

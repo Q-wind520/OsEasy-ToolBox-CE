@@ -16,8 +16,7 @@ const TABS: [&str; 7] = [
     "关于",
 ];
 
-const AUTODESK_DLL: &str =
-    r"C:\Program Files\Autodesk\Autodesk Sync\AdSyncNamespace.dll";
+const AUTODESK_DLL: &str = r"C:\Program Files\Autodesk\Autodesk Sync\AdSyncNamespace.dll";
 
 pub struct ToolboxApp {
     state: AppState,
@@ -55,7 +54,10 @@ impl eframe::App for ToolboxApp {
 
         ui.horizontal(|ui| {
             for (index, label) in TABS.iter().enumerate() {
-                if ui.selectable_label(self.selected == index, *label).clicked() {
+                if ui
+                    .selectable_label(self.selected == index, *label)
+                    .clicked()
+                {
                     self.selected = index;
                 }
             }
@@ -106,6 +108,8 @@ pub fn run(state: AppState, config: Config, platform: WinPlatform) {
     let _ = eframe::run_native(
         "OsEasy ToolBox",
         options,
-        Box::new(move |_cc| Ok(Box::new(ToolboxApp::new(state, config, platform)) as Box<dyn eframe::App>)),
+        Box::new(move |_cc| {
+            Ok(Box::new(ToolboxApp::new(state, config, platform)) as Box<dyn eframe::App>)
+        }),
     );
 }

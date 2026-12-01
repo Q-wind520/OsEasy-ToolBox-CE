@@ -96,14 +96,20 @@ mod tests {
     }
 
     impl Platform for MockPlatform {
-        fn is_admin(&self) -> bool { true }
-        fn elevate(&self) -> Result<()> { Ok(()) }
+        fn is_admin(&self) -> bool {
+            true
+        }
+        fn elevate(&self) -> Result<()> {
+            Ok(())
+        }
         fn service_status(&self, name: &str) -> Result<ServiceStatus> {
             self.calls.borrow_mut().push(format!("status:{name}"));
             Ok(self.status)
         }
         fn set_service(&self, name: &str, start: bool) -> Result<()> {
-            self.calls.borrow_mut().push(format!("service:{name}:{start}"));
+            self.calls
+                .borrow_mut()
+                .push(format!("service:{name}:{start}"));
             Ok(())
         }
         fn suspend_process(&self, name: &str) -> Result<()> {
@@ -119,38 +125,55 @@ mod tests {
             Ok(())
         }
         fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()> {
-            self.calls.borrow_mut().push(format!("reg:{key}|{value_name}|{value}"));
+            self.calls
+                .borrow_mut()
+                .push(format!("reg:{key}|{value_name}|{value}"));
             Ok(())
         }
         fn register_hotkey(&self, id: u32, mods: u32, vk: u32) -> Result<()> {
-            self.calls.borrow_mut().push(format!("hotkey:{id}:{mods}:{vk}"));
+            self.calls
+                .borrow_mut()
+                .push(format!("hotkey:{id}:{mods}:{vk}"));
             Ok(())
         }
         fn screenshot(&self, path: &Path) -> Result<()> {
-            self.calls.borrow_mut().push(format!("shot:{}", path.display()));
+            self.calls
+                .borrow_mut()
+                .push(format!("shot:{}", path.display()));
             Ok(())
         }
         fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-            self.calls.borrow_mut().push(format!("rename:{}->{}", from.display(), to.display()));
+            self.calls
+                .borrow_mut()
+                .push(format!("rename:{}->{}", from.display(), to.display()));
             Ok(())
         }
         fn copy(&self, from: &Path, to: &Path) -> Result<()> {
-            self.calls.borrow_mut().push(format!("copy:{}->{}", from.display(), to.display()));
+            self.calls
+                .borrow_mut()
+                .push(format!("copy:{}->{}", from.display(), to.display()));
             Ok(())
         }
         fn remove_file(&self, path: &Path) -> Result<()> {
-            self.calls.borrow_mut().push(format!("remove:{}", path.display()));
+            self.calls
+                .borrow_mut()
+                .push(format!("remove:{}", path.display()));
             Ok(())
         }
         fn run_script(&self, path: &Path) -> Result<()> {
-            self.calls.borrow_mut().push(format!("script:{}", path.display()));
+            self.calls
+                .borrow_mut()
+                .push(format!("script:{}", path.display()));
             Ok(())
         }
         fn call_dll(&self, _dll_path: &Path, _func: DllFunc) -> Result<DllResult> {
             Ok(DllResult::I32(0))
         }
         fn file_exists(&self, path: &Path) -> bool {
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             match name.as_str() {
                 "ScreenRender_Helper.exe" => self.helper_exists,
                 "ScreenRender_Y.exe" => self.backup_exists,
@@ -160,12 +183,19 @@ mod tests {
     }
 
     fn ops(platform: MockPlatform) -> crate::Ops<MockPlatform> {
-        crate::Ops { platform, config: Config::default() }
+        crate::Ops {
+            platform,
+            config: Config::default(),
+        }
     }
 
     #[test]
     fn replace_refuses_while_service_running() {
-        let platform = MockPlatform { status: ServiceStatus::Running, helper_exists: true, ..Default::default() };
+        let platform = MockPlatform {
+            status: ServiceStatus::Running,
+            helper_exists: true,
+            ..Default::default()
+        };
         let ops = ops(platform);
         let result = ops.replace_screenrender(Path::new(r"C:\tmp\ScreenRender_Helper.exe"));
         assert!(result.is_err());
@@ -176,27 +206,44 @@ mod tests {
 
     #[test]
     fn replace_refuses_when_helper_missing() {
-        let platform = MockPlatform { status: ServiceStatus::Stopped, helper_exists: false, ..Default::default() };
+        let platform = MockPlatform {
+            status: ServiceStatus::Stopped,
+            helper_exists: false,
+            ..Default::default()
+        };
         let ops = ops(platform);
-        assert!(ops.replace_screenrender(Path::new(r"C:\tmp\ScreenRender_Helper.exe")).is_err());
+        assert!(ops
+            .replace_screenrender(Path::new(r"C:\tmp\ScreenRender_Helper.exe"))
+            .is_err());
         let calls = ops.platform.calls();
         assert!(!calls.iter().any(|c| c.starts_with("rename:")), "{calls:?}");
     }
 
     #[test]
     fn replace_runs_three_file_operations_in_order() {
-        let platform = MockPlatform { status: ServiceStatus::Stopped, helper_exists: true, ..Default::default() };
+        let platform = MockPlatform {
+            status: ServiceStatus::Stopped,
+            helper_exists: true,
+            ..Default::default()
+        };
         let ops = ops(platform);
         match ops.replace_screenrender(Path::new(r"C:\tmp\ScreenRender_Helper.exe")) {
             Ok(()) => {}
             Err(e) => panic!("replace failed: {e}"),
         }
         let calls = ops.platform.calls();
-        let file_ops: Vec<_> = calls.iter().filter(|c| c.starts_with("rename:") || c.starts_with("copy:")).cloned().collect();
+        let file_ops: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("rename:") || c.starts_with("copy:"))
+            .cloned()
+            .collect();
         assert_eq!(file_ops.len(), 3, "{calls:?}");
         assert!(file_ops[0].contains("ScreenRender.exe->"), "{file_ops:?}");
         assert!(file_ops[1].starts_with("copy:"), "{file_ops:?}");
-        assert!(file_ops[2].contains("ScreenRender_Helper.exe->"), "{file_ops:?}");
+        assert!(
+            file_ops[2].contains("ScreenRender_Helper.exe->"),
+            "{file_ops:?}"
+        );
     }
 
     #[test]
@@ -214,7 +261,11 @@ mod tests {
         }
         let calls = ops.platform.calls();
         let expected_key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe";
-        let entry = calls.iter().find(|c| c.starts_with("reg:")).cloned().unwrap_or_default();
+        let entry = calls
+            .iter()
+            .find(|c| c.starts_with("reg:"))
+            .cloned()
+            .unwrap_or_default();
         assert!(entry.contains(expected_key), "{entry}");
         assert!(entry.contains("|Debugger|"), "{entry}");
         assert!(entry.ends_with("k.bat"), "{entry}");
@@ -223,8 +274,14 @@ mod tests {
     #[test]
     fn first_launch_is_true_once() {
         let mut ops = ops(MockPlatform::default());
-        let first = match ops.check_first_launch() { Ok(v) => v, Err(e) => panic!("check failed: {e}") };
-        let second = match ops.check_first_launch() { Ok(v) => v, Err(e) => panic!("check failed: {e}") };
+        let first = match ops.check_first_launch() {
+            Ok(v) => v,
+            Err(e) => panic!("check failed: {e}"),
+        };
+        let second = match ops.check_first_launch() {
+            Ok(v) => v,
+            Err(e) => panic!("check failed: {e}"),
+        };
         assert!(first);
         assert!(!second);
         assert!(ops.config.first_launch_time.is_some());

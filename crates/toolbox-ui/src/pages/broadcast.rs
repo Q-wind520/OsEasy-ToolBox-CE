@@ -52,7 +52,10 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &Ops<WinPlatform>) {
         report(state, ops.platform.register_hotkey(1, MOD_ALT, VK_X));
     }
     if ui.button("Ctrl+Alt+F 全屏广播").clicked() {
-        report(state, ops.platform.register_hotkey(2, MOD_CONTROL | MOD_ALT, VK_F));
+        report(
+            state,
+            ops.platform.register_hotkey(2, MOD_CONTROL | MOD_ALT, VK_F),
+        );
     }
     if ui.button("Alt+K 杀广播进程").clicked() {
         report(state, ops.platform.register_hotkey(3, MOD_ALT, VK_K));

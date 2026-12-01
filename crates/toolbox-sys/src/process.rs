@@ -2,7 +2,7 @@ use toolbox_core::Result;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next,
-    PROCESSENTRY32W, THREADENTRY32, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD,
+    PROCESSENTRY32W, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32,
 };
 use windows::Win32::System::Threading::{
     OpenProcess, OpenThread, ResumeThread, SuspendThread, TerminateProcess, PROCESS_TERMINATE,
@@ -16,8 +16,10 @@ fn find_pid(name: &str) -> Result<Option<u32>> {
         // SAFETY: 快照句柄在使用后总是关闭；条目结构体按 Win32 要求设置 dwSize。
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
             .map_err(|e| map_win32("CreateToolhelp32Snapshot", e))?;
-        let mut entry = PROCESSENTRY32W::default();
-        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
         let mut walked = Process32FirstW(snapshot, &mut entry);
         let mut found = None;
         while walked.is_ok() {
@@ -39,8 +41,10 @@ fn change_threads(pid: u32, suspend: bool) -> Result<()> {
         // SAFETY: 线程句柄来自 OpenThread，调用 SuspendThread/ResumeThread 后立即关闭。
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
             .map_err(|e| map_win32("CreateToolhelp32Snapshot", e))?;
-        let mut entry = THREADENTRY32::default();
-        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut entry = THREADENTRY32 {
+            dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
         let mut walked = Thread32First(snapshot, &mut entry);
         while walked.is_ok() {
             if entry.th32OwnerProcessID == pid {
