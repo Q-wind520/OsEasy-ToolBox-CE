@@ -1,0 +1,11 @@
+[package]
+name = "toolbox-ui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.37"
+egui = "0.37"
+rfd = "0.18"
+toolbox-core = { path = "../toolbox-core" }
+toolbox-sys = { path = "../toolbox-sys" }

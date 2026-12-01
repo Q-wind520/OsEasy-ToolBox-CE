@@ -1,0 +1,17 @@
+[workspace]
+members = ["crates/toolbox-sys", "crates/toolbox-core", "crates/toolbox-ui"]
+resolver = "2"
+
+[package]
+name = "os-easy-toolbox"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "os-easy-toolbox"
+path = "src/main.rs"
+
+[dependencies]
+toolbox-core = { path = "crates/toolbox-core" }
+toolbox-sys = { path = "crates/toolbox-sys" }
+toolbox-ui = { path = "crates/toolbox-ui" }

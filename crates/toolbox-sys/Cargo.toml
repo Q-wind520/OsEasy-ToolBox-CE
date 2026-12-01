@@ -1,0 +1,8 @@
+[package]
+name = "toolbox-sys"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+windows = "0.62"
+toolbox-core = { path = "../toolbox-core" }
