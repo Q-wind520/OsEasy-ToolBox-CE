@@ -61,7 +61,14 @@ impl eframe::App for ToolboxApp {
             }
         });
         ui.separator();
-        ui.label(format!("页面：{}（功能实现中）", TABS[self.selected]));
+        match self.selected {
+            0 => crate::pages::process::ui(ui, &mut self.state, &self.ops),
+            1 => crate::pages::other::ui(ui, &mut self.state, &self.ops),
+            2 => crate::pages::broadcast::ui(ui, &mut self.state, &self.ops),
+            _ => {
+                ui.label(format!("页面：{}（功能实现中）", TABS[self.selected]));
+            }
+        }
 
         let ctx = ui.ctx().clone();
         let mut confirmed = false;
