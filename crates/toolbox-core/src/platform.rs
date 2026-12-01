@@ -1,0 +1,44 @@
+use std::path::Path;
+
+use crate::Result;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceStatus {
+    Running,
+    Stopped,
+    NotFound,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DllFunc {
+    UsbStop,
+    UsbStart,
+    UsbIsWorking,
+    NetDisable,
+    NetEnable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DllResult {
+    I32(i32),
+    U32(u32),
+}
+
+/// 平台能力的唯一抽象。core 只依赖此 trait，不直接调用 Win32。
+pub trait Platform {
+    fn is_admin(&self) -> bool;
+    fn elevate(&self) -> Result<()>;
+    fn service_status(&self, name: &str) -> Result<ServiceStatus>;
+    fn set_service(&self, name: &str, start: bool) -> Result<()>;
+    fn suspend_process(&self, name: &str) -> Result<()>;
+    fn resume_process(&self, name: &str) -> Result<()>;
+    fn terminate_process(&self, name: &str) -> Result<()>;
+    fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()>;
+    fn register_hotkey(&self, id: u32, mods: u32, vk: u32) -> Result<()>;
+    fn screenshot(&self, path: &Path) -> Result<()>;
+    fn rename(&self, from: &Path, to: &Path) -> Result<()>;
+    fn copy(&self, from: &Path, to: &Path) -> Result<()>;
+    fn remove_file(&self, path: &Path) -> Result<()>;
+    fn run_script(&self, path: &Path) -> Result<()>;
+    fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult>;
+}
