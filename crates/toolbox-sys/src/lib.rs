@@ -71,6 +71,9 @@ impl Platform for WinPlatform {
     fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult> {
         dll::call_dll(dll_path, func)
     }
+    fn file_exists(&self, path: &Path) -> bool {
+        std::fs::metadata(path).is_ok()
+    }
 }
 
 #[cfg(all(test, windows))]

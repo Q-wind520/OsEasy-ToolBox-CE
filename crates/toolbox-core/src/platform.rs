@@ -2,9 +2,10 @@ use std::path::Path;
 
 use crate::Result;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ServiceStatus {
     Running,
+    #[default]
     Stopped,
     NotFound,
 }
@@ -41,4 +42,5 @@ pub trait Platform {
     fn remove_file(&self, path: &Path) -> Result<()>;
     fn run_script(&self, path: &Path) -> Result<()>;
     fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult>;
+    fn file_exists(&self, path: &Path) -> bool;
 }
