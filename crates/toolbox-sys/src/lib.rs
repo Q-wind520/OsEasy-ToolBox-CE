@@ -2,9 +2,12 @@
 // 所有 Win32 / DLL 调用都必须在这里包装成安全函数后再暴露给上层。
 
 pub mod admin;
+pub mod dll;
 pub mod command;
+pub mod hotkey;
 pub mod process;
 pub mod registry;
+pub mod screenshot;
 pub mod service;
 pub mod util;
 
@@ -41,11 +44,11 @@ impl Platform for WinPlatform {
     fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()> {
         registry::write_registry_string(key, value_name, value)
     }
-    fn register_hotkey(&self, _id: u32, _mods: u32, _vk: u32) -> Result<()> {
-        Ok(())
+    fn register_hotkey(&self, id: u32, mods: u32, vk: u32) -> Result<()> {
+        hotkey::register_hotkey(id, mods, vk)
     }
-    fn screenshot(&self, _path: &Path) -> Result<()> {
-        Ok(())
+    fn screenshot(&self, path: &Path) -> Result<()> {
+        screenshot::screenshot(path)
     }
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
         std::fs::rename(from, to)?;
@@ -65,8 +68,8 @@ impl Platform for WinPlatform {
     fn run_script(&self, path: &Path) -> Result<()> {
         command::run_script(path)
     }
-    fn call_dll(&self, _dll_path: &Path, _func: DllFunc) -> Result<DllResult> {
-        Err(toolbox_core::ToolError::Cancelled)
+    fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult> {
+        dll::call_dll(dll_path, func)
     }
 }
 
