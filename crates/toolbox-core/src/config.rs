@@ -1,0 +1,168 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::{Result, ToolError};
+
+pub const DEFAULT_STUDENT_PATH: &str =
+    r"C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default, rename = "first_launch_time", skip_serializing_if = "Option::is_none")]
+    pub first_launch_time: Option<String>,
+    #[serde(default, rename = "yiyanPath", skip_serializing_if = "Option::is_none")]
+    pub yiyan_path: Option<PathBuf>,
+    #[serde(default, rename = "fontPath", skip_serializing_if = "Option::is_none")]
+    pub font_path: Option<PathBuf>,
+    #[serde(default, rename = "bgPath", skip_serializing_if = "Option::is_none")]
+    pub bg_path: Option<PathBuf>,
+    #[serde(default, rename = "studentPath")]
+    pub student_path: PathBuf,
+    #[serde(default, rename = "studentExeName")]
+    pub student_exe_name: String,
+    #[serde(default, rename = "studentPath_have_been_modified")]
+    pub student_path_modified: bool,
+    #[serde(default, rename = "studentClientVer", skip_serializing_if = "Option::is_none")]
+    pub student_client_ver: Option<u16>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            first_launch_time: None,
+            yiyan_path: None,
+            font_path: None,
+            bg_path: None,
+            student_path: PathBuf::from(DEFAULT_STUDENT_PATH),
+            student_exe_name: "Student.exe".into(),
+            student_path_modified: false,
+            student_client_ver: None,
+        }
+    }
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = std::fs::read_to_string(path)?;
+        Self::from_legacy_json(&raw)
+    }
+
+    pub fn from_legacy_json(raw: &str) -> Result<Self> {
+        let value: Value = serde_json::from_str(raw)?;
+        let map = match value {
+            Value::Object(m) => m,
+            _ => return Err(ToolError::InvalidCommand("配置文件顶层不是对象".into())),
+        };
+        Ok(Self {
+            first_launch_time: pick_string(&map, &["first_launch_time"]),
+            yiyan_path: pick_string(&map, &["yiyanPath", "yiyan"]).map(PathBuf::from),
+            font_path: pick_string(&map, &["fontPath", "fort"]).map(PathBuf::from),
+            bg_path: pick_string(&map, &["bgPath", "bg"]).map(PathBuf::from),
+            student_path: pick_string(&map, &["studentPath"])
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(DEFAULT_STUDENT_PATH)),
+            student_exe_name: pick_string(&map, &["studentExeName"])
+                .unwrap_or_else(|| "Student.exe".into()),
+            student_path_modified: pick_bool(&map, "studentPath_have_been_modified")
+                .unwrap_or(false),
+            student_client_ver: pick_u16(&map, "studentClientVer"),
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let text = serde_json::to_string_pretty(self)?;
+        std::fs::write(path, text)?;
+        Ok(())
+    }
+}
+
+pub fn default_config_path() -> &'static Path {
+    Path::new(r"C:\ToolBoxConfig.json")
+}
+
+fn as_string(value: &Value) -> Option<String> {
+    match value {
+        Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn pick_string(map: &Map<String, Value>, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(value) = map.get(*key) {
+            if value.is_null() {
+                return None;
+            }
+            if let Some(s) = as_string(value) {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+fn pick_bool(map: &Map<String, Value>, key: &str) -> Option<bool> {
+    match map.get(key) {
+        Some(Value::Bool(b)) => Some(*b),
+        Some(Value::String(s)) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+fn pick_u16(map: &Map<String, Value>, key: &str) -> Option<u16> {
+    match map.get(key) {
+        Some(Value::Number(n)) => n.as_u64().and_then(|v| u16::try_from(v).ok()),
+        Some(Value::String(s)) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use crate::config::Config;
+
+    #[test]
+    fn legacy_json_migrates_canonical_keys_and_types() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/legacy_config.json");
+        let raw = match std::fs::read_to_string(&fixture) {
+            Ok(v) => v,
+            Err(e) => panic!("fixture read failed: {e}"),
+        };
+        let cfg = match Config::from_legacy_json(&raw) {
+            Ok(v) => v,
+            Err(e) => panic!("migration failed: {e}"),
+        };
+
+        assert_eq!(cfg.first_launch_time.as_deref(), Some("2024-01-01"));
+        assert_eq!(cfg.yiyan_path, Some(PathBuf::from(r"C:\new\yiyan.txt")));
+        assert_eq!(cfg.font_path, Some(PathBuf::from(r"C:\new\font.ttf")));
+        assert_eq!(cfg.bg_path, None);
+        assert!(cfg.student_path_modified);
+        assert_eq!(cfg.student_client_ver, Some(109));
+        assert_eq!(cfg.student_exe_name, "MmcStudent.exe");
+    }
+
+    #[test]
+    fn missing_config_file_returns_defaults() {
+        let path = std::env::temp_dir().join("os-easy-toolbox-nonexistent-config.json");
+        let _ = std::fs::remove_file(&path);
+
+        let cfg = match Config::load(&path) {
+            Ok(v) => v,
+            Err(e) => panic!("load failed: {e}"),
+        };
+        assert_eq!(cfg.student_exe_name, "Student.exe");
+        assert_eq!(
+            cfg.student_path,
+            PathBuf::from(r"C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\")
+        );
+    }
+}
