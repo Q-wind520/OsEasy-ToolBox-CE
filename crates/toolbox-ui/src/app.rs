@@ -97,7 +97,7 @@ impl eframe::App for ToolboxApp {
             );
         }
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (index, label) in TABS.iter().enumerate() {
                 if ui
                     .selectable_label(self.selected == index, *label)
