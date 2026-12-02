@@ -74,6 +74,13 @@ impl Platform for WinPlatform {
     fn file_exists(&self, path: &Path) -> bool {
         std::fs::metadata(path).is_ok()
     }
+    fn write_file(&self, path: &Path, content: &str) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, content)?;
+        Ok(())
+    }
 }
 
 #[cfg(all(test, windows))]

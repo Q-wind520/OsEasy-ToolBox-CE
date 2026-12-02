@@ -145,6 +145,9 @@ pub fn intercept(argv: &[String], out_path: &Path) -> Result<()> {
         .find(|arg| arg.contains('{') && arg.contains('}'))
         .ok_or_else(|| ToolError::InvalidCommand("未找到广播命令参数".into()))?;
     let command = BroadcastCommand::parse(raw)?.with_fullscreen_off();
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     std::fs::write(out_path, command.to_command())?;
     Ok(())
 }
@@ -208,6 +211,25 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("#decoderName#:#h264#"), "{}", lines[0]);
         assert!(!lines[0].contains('"'), "{}", lines[0]);
+    }
+
+    #[test]
+    fn intercept_creates_missing_output_directory() {
+        let dir =
+            std::env::temp_dir().join(format!("toolbox-intercept-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = dir.join("nested").join("SCCMD.txt");
+        let argv = vec![
+            "ScreenRender.exe".into(),
+            "{#decoderName#:#h264#,#fullscreen#:1,#local#:#1.2.3.4#,#port#:7778,#remote#:#229.1.36.200#,#teacher_ip#:0,#verityPort#:7788}".into(),
+        ];
+        match intercept(&argv, &out) {
+            Ok(()) => {}
+            Err(e) => panic!("intercept failed: {e}"),
+        }
+        let created = out.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(created, "输出目录不存在时拦截应自动创建目录");
     }
 
     #[test]

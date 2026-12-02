@@ -43,4 +43,5 @@ pub trait Platform {
     fn run_script(&self, path: &Path) -> Result<()>;
     fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult>;
     fn file_exists(&self, path: &Path) -> bool;
+    fn write_file(&self, path: &Path, content: &str) -> Result<()>;
 }

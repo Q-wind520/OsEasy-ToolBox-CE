@@ -56,6 +56,15 @@ impl<P: Platform> Ops<P> {
             ScriptKind::Kv2 => "kv2.bat",
             _ => return Err(ToolError::Cancelled),
         };
+        let content = crate::script_content(
+            kind,
+            &self.config.student_path,
+            &self.config.student_exe_name,
+            false,
+            false,
+        );
+        self.platform
+            .write_file(&Path::new(SCRIPT_DIR).join(script), &content)?;
         let key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe";
         let value = format!("{SCRIPT_DIR}\\{script}");
         self.platform.write_registry_string(key, "Debugger", &value)
@@ -180,6 +189,12 @@ mod tests {
                 _ => false,
             }
         }
+        fn write_file(&self, path: &Path, _content: &str) -> Result<()> {
+            self.calls
+                .borrow_mut()
+                .push(format!("write:{}", path.display()));
+            Ok(())
+        }
     }
 
     fn ops(platform: MockPlatform) -> crate::Ops<MockPlatform> {
@@ -269,6 +284,22 @@ mod tests {
         assert!(entry.contains(expected_key), "{entry}");
         assert!(entry.contains("|Debugger|"), "{entry}");
         assert!(entry.ends_with("k.bat"), "{entry}");
+    }
+
+    #[test]
+    fn sticky_key_writes_script_before_registering_registry() {
+        let ops = ops(MockPlatform::default());
+        match ops.register_sticky_key(ScriptKind::K) {
+            Ok(()) => {}
+            Err(e) => panic!("register failed: {e}"),
+        }
+        let calls = ops.platform.calls();
+        let write = calls.iter().position(|c| c.starts_with("write:"));
+        let registry = calls.iter().position(|c| c.starts_with("reg:"));
+        assert!(write.is_some(), "{calls:?}");
+        assert!(registry.is_some(), "{calls:?}");
+        assert!(write < registry, "{calls:?}");
+        assert!(calls[write.unwrap_or(0)].ends_with("k.bat"), "{calls:?}");
     }
 
     #[test]
