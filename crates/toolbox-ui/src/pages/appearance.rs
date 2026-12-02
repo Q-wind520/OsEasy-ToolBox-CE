@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn successful_save_does_not_show_a_toast() {
         let (_tx, rx) = std::sync::mpsc::channel();
-        let mut state = AppState::new(rx);
+        let mut state = AppState::new(rx, vec![]);
         let ops = Ops {
             platform: WinPlatform,
             config: Config::default(),

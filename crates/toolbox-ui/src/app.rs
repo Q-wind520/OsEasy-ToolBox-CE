@@ -24,6 +24,7 @@ pub struct ToolboxApp {
     selected: usize,
     bg_texture: Option<egui::TextureHandle>,
     bg_texture_path: Option<std::path::PathBuf>,
+    font_path_applied: Option<std::path::PathBuf>,
 }
 
 impl ToolboxApp {
@@ -34,6 +35,25 @@ impl ToolboxApp {
             selected: 0,
             bg_texture: None,
             bg_texture_path: None,
+            font_path_applied: None,
+        }
+    }
+
+    fn sync_font(&mut self, ctx: &egui::Context) {
+        let wanted = self.ops.config.font_path.clone();
+        if wanted == self.font_path_applied {
+            return;
+        }
+        self.font_path_applied = wanted.clone();
+        match &wanted {
+            Some(path) => {
+                if let Err(error) = crate::theme::install_font(ctx, path) {
+                    self.state.push_message(crate::state::UiMessage::Error(
+                        toolbox_core::ToolError::InvalidCommand(format!("字体加载失败：{error}")),
+                    ));
+                }
+            }
+            None => crate::theme::reset_font(ctx),
         }
     }
 
@@ -89,6 +109,7 @@ impl eframe::App for ToolboxApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.state.drain_messages();
         self.sync_background(ui.ctx());
+        self.sync_font(ui.ctx());
 
         if let Some(texture) = &self.bg_texture {
             let alpha = (self.ops.config.bg_opacity.clamp(0.0, 1.0) * 255.0) as u8;
@@ -125,6 +146,24 @@ impl eframe::App for ToolboxApp {
             }
         }
 
+        ui.separator();
+        let mut clear_logs = false;
+        ui.collapsing("日志", |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(140.0)
+                .show(ui, |ui| {
+                    for line in &self.state.logs {
+                        ui.label(line);
+                    }
+                });
+            if ui.button("清空日志").clicked() {
+                clear_logs = true;
+            }
+        });
+        if clear_logs {
+            self.state.logs.clear();
+        }
+
         let ctx = ui.ctx().clone();
         let mut confirmed = false;
         if self.state.confirm_autodesk_rename {
@@ -159,7 +198,6 @@ pub fn run(state: AppState, config: Config, platform: WinPlatform) {
     } else {
         egui::Visuals::dark()
     };
-    let font_path = config.font_path.clone();
     let _ = eframe::run_native(
         "OsEasy ToolBox",
         options,
@@ -170,11 +208,6 @@ pub fn run(state: AppState, config: Config, platform: WinPlatform) {
                 egui::Theme::Dark
             });
             cc.egui_ctx.set_visuals(visuals);
-            if let Some(path) = font_path {
-                if let Err(error) = crate::theme::install_font(&cc.egui_ctx, &path) {
-                    eprintln!("字体加载失败：{error}");
-                }
-            }
             Ok(Box::new(ToolboxApp::new(state, config, platform)) as Box<dyn eframe::App>)
         }),
     );
@@ -194,7 +227,7 @@ mod tests {
             bg_opacity: 1.0,
             ..Default::default()
         };
-        let app = ToolboxApp::new(AppState::new(rx), config, WinPlatform);
+        let app = ToolboxApp::new(AppState::new(rx, vec![]), config, WinPlatform);
         let color = app.clear_color(&egui::Visuals::dark());
         let expected = egui::Visuals::light().panel_fill.to_normalized_gamma_f32();
         assert_eq!(color[0], expected[0], "{color:?} vs {expected:?}");
@@ -207,7 +240,7 @@ mod tests {
             bg_opacity: 0.25,
             ..Default::default()
         };
-        let app = ToolboxApp::new(AppState::new(rx), config, WinPlatform);
+        let app = ToolboxApp::new(AppState::new(rx, vec![]), config, WinPlatform);
         let color = app.clear_color(&egui::Visuals::dark());
         assert!((color[3] - 0.25).abs() < 0.02, "{color:?}");
     }

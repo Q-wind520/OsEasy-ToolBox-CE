@@ -15,6 +15,7 @@
 - 验证：`cargo test --workspace`、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`powershell -File scripts/check-unsafe.ps1`（`unsafe` 出现在 `toolbox-sys` 之外即失败）。
 - `scripts/release.ps1` 校验 `resources/gp_net35.exe` 的 SHA-256；`resources/` 未纳入仓库，需维护者提供资源与哈希文件，缺失时脚本按设计退出 1。
 - 程序需要管理员权限；非管理员会通过 `ShellExecuteW(..., "runas", ...)` 提权并退出原进程。硬编码 `Administrator` 路径，换用户或在 Linux/macOS 上无法运行。
+- 入口使用 `#![windows_subsystem = "windows"]`，不额外弹控制台窗口；启动与操作信息显示在界面底部的「日志」折叠面板，无窗口的 `--intercept-scr` 模式把结果写入 `C:\Users\Administrator\prod\toolbox.log`。
 
 ## 硬编码状态与已知限制
 
