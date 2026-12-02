@@ -38,8 +38,15 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &mut Ops<WinPlatform>) {
 
     if ui.button("更换显示字体").clicked() {
         if let Some(path) = pick_file("ttf") {
-            ops.config.font_path = Some(path);
-            save(ops, state);
+            match crate::theme::install_font(ui.ctx(), &path) {
+                Ok(()) => {
+                    ops.config.font_path = Some(path);
+                    save(ops, state);
+                }
+                Err(error) => {
+                    state.push_message(UiMessage::Toast(format!("字体加载失败：{error}")))
+                }
+            }
         }
     }
     if ui.button("更换背景图片").clicked() {
@@ -49,6 +56,7 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &mut Ops<WinPlatform>) {
         }
     }
     if ui.button("清除历史路径记忆").clicked() {
+        crate::theme::reset_font(ui.ctx());
         ops.config.font_path = None;
         ops.config.bg_path = None;
         save(ops, state);

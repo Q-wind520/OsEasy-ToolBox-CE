@@ -7,5 +7,6 @@ edition = "2021"
 eframe = "0.37"
 egui = "0.37"
 rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 toolbox-core = { path = "../toolbox-core" }
 toolbox-sys = { path = "../toolbox-sys" }

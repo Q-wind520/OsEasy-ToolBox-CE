@@ -22,6 +22,8 @@ pub struct ToolboxApp {
     state: AppState,
     ops: Ops<WinPlatform>,
     selected: usize,
+    bg_texture: Option<egui::TextureHandle>,
+    bg_texture_path: Option<std::path::PathBuf>,
 }
 
 impl ToolboxApp {
@@ -30,7 +32,31 @@ impl ToolboxApp {
             state,
             ops: Ops { platform, config },
             selected: 0,
+            bg_texture: None,
+            bg_texture_path: None,
         }
+    }
+
+    fn sync_background(&mut self, ctx: &egui::Context) {
+        let wanted = self.ops.config.bg_path.clone();
+        if wanted == self.bg_texture_path {
+            return;
+        }
+        self.bg_texture_path = wanted.clone();
+        self.bg_texture = match &wanted {
+            Some(path) => match crate::theme::load_texture(ctx, path) {
+                Ok(texture) => Some(texture),
+                Err(error) => {
+                    self.state.push_message(crate::state::UiMessage::Error(
+                        toolbox_core::ToolError::InvalidCommand(format!(
+                            "背景图片加载失败：{error}"
+                        )),
+                    ));
+                    None
+                }
+            },
+            None => None,
+        };
     }
 
     fn rename_autodesk(&mut self) {
@@ -58,6 +84,18 @@ impl eframe::App for ToolboxApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.state.drain_messages();
+        self.sync_background(ui.ctx());
+
+        if let Some(texture) = &self.bg_texture {
+            let alpha = (self.ops.config.bg_opacity.clamp(0.0, 1.0) * 255.0) as u8;
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter().image(
+                texture.id(),
+                ui.ctx().viewport_rect(),
+                uv,
+                egui::Color32::from_white_alpha(alpha),
+            );
+        }
 
         ui.horizontal(|ui| {
             for (index, label) in TABS.iter().enumerate() {
@@ -117,11 +155,17 @@ pub fn run(state: AppState, config: Config, platform: WinPlatform) {
     } else {
         egui::Visuals::dark()
     };
+    let font_path = config.font_path.clone();
     let _ = eframe::run_native(
         "OsEasy ToolBox",
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(visuals);
+            if let Some(path) = font_path {
+                if let Err(error) = crate::theme::install_font(&cc.egui_ctx, &path) {
+                    eprintln!("字体加载失败：{error}");
+                }
+            }
             Ok(Box::new(ToolboxApp::new(state, config, platform)) as Box<dyn eframe::App>)
         }),
     );
