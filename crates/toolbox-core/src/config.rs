@@ -16,8 +16,6 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub first_launch_time: Option<String>,
-    #[serde(default, rename = "yiyanPath", skip_serializing_if = "Option::is_none")]
-    pub yiyan_path: Option<PathBuf>,
     #[serde(default, rename = "fontPath", skip_serializing_if = "Option::is_none")]
     pub font_path: Option<PathBuf>,
     #[serde(default, rename = "bgPath", skip_serializing_if = "Option::is_none")]
@@ -40,7 +38,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             first_launch_time: None,
-            yiyan_path: None,
             font_path: None,
             bg_path: None,
             student_path: PathBuf::from(DEFAULT_STUDENT_PATH),
@@ -68,7 +65,6 @@ impl Config {
         };
         Ok(Self {
             first_launch_time: pick_string(&map, &["first_launch_time"]),
-            yiyan_path: pick_string(&map, &["yiyanPath", "yiyan"]).map(PathBuf::from),
             font_path: pick_string(&map, &["fontPath", "fort"]).map(PathBuf::from),
             bg_path: pick_string(&map, &["bgPath", "bg"]).map(PathBuf::from),
             student_path: pick_string(&map, &["studentPath"])
@@ -150,7 +146,6 @@ mod tests {
         };
 
         assert_eq!(cfg.first_launch_time.as_deref(), Some("2024-01-01"));
-        assert_eq!(cfg.yiyan_path, Some(PathBuf::from(r"C:\new\yiyan.txt")));
         assert_eq!(cfg.font_path, Some(PathBuf::from(r"C:\new\font.ttf")));
         assert_eq!(cfg.bg_path, None);
         assert!(cfg.student_path_modified);

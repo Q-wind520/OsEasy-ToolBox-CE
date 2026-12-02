@@ -83,10 +83,6 @@
 > 可能某些功能上手用的时候会有点抽象     
 > (理解理解.jpg)   
 
-想要定制自己的的一言?   
-
-[点我查看外部一言格式说明!](https://github.com/ZiHaoSaMa66/OsEasy-ToolBox/blob/main/外部一言格式说明.md)
-
 ----
 
 ### ✨ 上机实战效果截图

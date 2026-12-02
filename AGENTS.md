@@ -6,7 +6,7 @@
 
 - `src/main.rs` —— 二进制入口：管理员检查与 UAC 提权、`--intercept-scr` 拦截子命令、加载配置、首次启动确认，然后启动 eframe。
 - `crates/toolbox-sys/` —— 全项目**唯一**允许 `unsafe` 的地方：Win32 封装（服务、进程、注册表、热键、截图）、5 个固定 DLL 调用。只暴露安全函数。
-- `crates/toolbox-core/` —— `#![forbid(unsafe_code)]`：配置迁移、广播命令解析/生成、一言解析、`.bat` 生成、操作编排（通过 `Platform` trait，可用 `MockPlatform` 测试）。
+- `crates/toolbox-core/` —— `#![forbid(unsafe_code)]`：配置迁移、广播命令解析/生成、`.bat` 生成、操作编排（通过 `Platform` trait，可用 `MockPlatform` 测试）。
 - `crates/toolbox-ui/` —— `#![forbid(unsafe_code)]`：7 个 egui 页面，只调用 core 的安全 API。`AppState` 用 `mpsc` 通道接收后台消息。
 
 ## 运行与验证
@@ -21,5 +21,5 @@
 - 配置：`C:\ToolBoxConfig.json`（serde 强类型 schema，兼容旧 JSON 的布尔/整数/null）。学生端默认路径 `C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\`，默认进程 `Student.exe`（v10.9.1+ 为 `MmcStudent.exe`，运行时检测）。
 - 生成脚本与拦截命令目录：`C:\Users\Administrator\prod`；`--intercept-scr` 默认写入其中的 `SCCMD.txt`（会自动创建目录）。首次启动会询问后才重命名 Autodesk `AdSyncNamespace.dll`。
 - 热键按钮目前只调用 `RegisterHotKey`，没有 WM_HOTKEY 消息循环，因此按键不会触发对应动作；这是已知限制。
-- `README.md` 是用户使用说明（版本相关行为 V10.8.2.4411 / V10.9.0.4881）；`外部一言格式说明.md` 定义外部「一言」格式（`^` 分隔、末尾无 `^`、句内可换行）。
+- `README.md` 是用户使用说明（版本相关行为 V10.8.2.4411 / V10.9.0.4881）；旧的「外部一言」功能已从代码与文档中移除，配置里的旧键会被忽略。
 - `docs/superpowers/` 与 `.superpowers/` 是过程性工作文档/临时目录，已在 `.gitignore` 中忽略，不要当作产品文档维护。

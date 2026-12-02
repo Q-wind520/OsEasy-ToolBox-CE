@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use eframe::egui;
-use toolbox_core::{default_config_path, parse_yiyan, pick_yiyan, Ops};
+use toolbox_core::{default_config_path, Ops};
 use toolbox_sys::WinPlatform;
 
 use crate::state::{AppState, UiMessage};
@@ -36,12 +36,6 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &mut Ops<WinPlatform>) {
     ui.add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("背景不透明度"));
     OPACITY.with(|cell| cell.set(opacity));
 
-    if ui.button("加载外部一言文件").clicked() {
-        if let Some(path) = pick_file("txt") {
-            ops.config.yiyan_path = Some(path);
-            save(ops, state);
-        }
-    }
     if ui.button("更换显示字体").clicked() {
         if let Some(path) = pick_file("ttf") {
             ops.config.font_path = Some(path);
@@ -55,24 +49,9 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &mut Ops<WinPlatform>) {
         }
     }
     if ui.button("清除历史路径记忆").clicked() {
-        ops.config.yiyan_path = None;
         ops.config.font_path = None;
         ops.config.bg_path = None;
         save(ops, state);
-    }
-
-    if let Some(path) = &ops.config.yiyan_path {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let lines = parse_yiyan(&text);
-                if let Some(line) = pick_yiyan(&lines, 0) {
-                    ui.label(line);
-                }
-            }
-            Err(_) => {
-                ui.label("一言文件读取失败");
-            }
-        }
     }
 }
 
