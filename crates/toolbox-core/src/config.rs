@@ -8,7 +8,7 @@ use crate::{Result, ToolError};
 pub const DEFAULT_STUDENT_PATH: &str =
     r"C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     #[serde(
         default,
@@ -20,6 +20,10 @@ pub struct Config {
     pub font_path: Option<PathBuf>,
     #[serde(default, rename = "bgPath", skip_serializing_if = "Option::is_none")]
     pub bg_path: Option<PathBuf>,
+    #[serde(default = "default_theme_light", rename = "themeLight")]
+    pub theme_light: bool,
+    #[serde(default = "default_bg_opacity", rename = "bgOpacity")]
+    pub bg_opacity: f32,
     #[serde(default, rename = "studentPath")]
     pub student_path: PathBuf,
     #[serde(default, rename = "studentExeName")]
@@ -40,6 +44,8 @@ impl Default for Config {
             first_launch_time: None,
             font_path: None,
             bg_path: None,
+            theme_light: default_theme_light(),
+            bg_opacity: default_bg_opacity(),
             student_path: PathBuf::from(DEFAULT_STUDENT_PATH),
             student_exe_name: "Student.exe".into(),
             student_path_modified: false,
@@ -67,6 +73,8 @@ impl Config {
             first_launch_time: pick_string(&map, &["first_launch_time"]),
             font_path: pick_string(&map, &["fontPath", "fort"]).map(PathBuf::from),
             bg_path: pick_string(&map, &["bgPath", "bg"]).map(PathBuf::from),
+            theme_light: pick_bool(&map, "themeLight").unwrap_or_else(default_theme_light),
+            bg_opacity: pick_f32(&map, "bgOpacity").unwrap_or_else(default_bg_opacity),
             student_path: pick_string(&map, &["studentPath"])
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(DEFAULT_STUDENT_PATH)),
@@ -118,6 +126,22 @@ fn pick_bool(map: &Map<String, Value>, key: &str) -> Option<bool> {
     }
 }
 
+fn default_theme_light() -> bool {
+    true
+}
+
+fn default_bg_opacity() -> f32 {
+    0.6
+}
+
+fn pick_f32(map: &Map<String, Value>, key: &str) -> Option<f32> {
+    match map.get(key) {
+        Some(Value::Number(n)) => n.as_f64().map(|v| v as f32),
+        Some(Value::String(s)) => s.parse().ok(),
+        _ => None,
+    }
+}
+
 fn pick_u16(map: &Map<String, Value>, key: &str) -> Option<u16> {
     match map.get(key) {
         Some(Value::Number(n)) => n.as_u64().and_then(|v| u16::try_from(v).ok()),
@@ -151,6 +175,31 @@ mod tests {
         assert!(cfg.student_path_modified);
         assert_eq!(cfg.student_client_ver, Some(109));
         assert_eq!(cfg.student_exe_name, "MmcStudent.exe");
+    }
+
+    #[test]
+    fn theme_and_opacity_are_migrated_and_saved() {
+        let raw = r#"{"themeLight":false,"bgOpacity":0.25}"#;
+        let cfg = match Config::from_legacy_json(raw) {
+            Ok(v) => v,
+            Err(e) => panic!("migration failed: {e}"),
+        };
+        assert!(!cfg.theme_light);
+        assert!((cfg.bg_opacity - 0.25).abs() < 1e-6);
+
+        let path = std::env::temp_dir().join("os-easy-toolbox-appearance-config.json");
+        let _ = std::fs::remove_file(&path);
+        match cfg.save(&path) {
+            Ok(()) => {}
+            Err(e) => panic!("save failed: {e}"),
+        }
+        let loaded = match Config::load(&path) {
+            Ok(v) => v,
+            Err(e) => panic!("load failed: {e}"),
+        };
+        let _ = std::fs::remove_file(&path);
+        assert!(!loaded.theme_light);
+        assert!((loaded.bg_opacity - 0.25).abs() < 1e-6);
     }
 
     #[test]

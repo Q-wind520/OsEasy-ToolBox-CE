@@ -6,11 +6,6 @@ use toolbox_sys::WinPlatform;
 
 use crate::state::{AppState, UiMessage};
 
-thread_local! {
-    static LIGHT_THEME: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    static OPACITY: std::cell::Cell<f32> = const { std::cell::Cell::new(0.6) };
-}
-
 fn pick_file(filter: &str) -> Option<PathBuf> {
     rfd::FileDialog::new()
         .add_filter(filter, &[filter])
@@ -21,20 +16,25 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &mut Ops<WinPlatform>) {
     ui.heading("外观");
     ui.separator();
 
-    let mut light = LIGHT_THEME.with(|cell| cell.get());
-    if ui.checkbox(&mut light, "亮色主题").changed() {
-        LIGHT_THEME.with(|cell| cell.set(light));
-        let visuals = if light {
+    if ui
+        .checkbox(&mut ops.config.theme_light, "亮色主题")
+        .changed()
+    {
+        let visuals = if ops.config.theme_light {
             egui::Visuals::light()
         } else {
             egui::Visuals::dark()
         };
         ui.ctx().set_visuals(visuals);
+        save(ops, state);
     }
 
-    let mut opacity = OPACITY.with(|cell| cell.get());
-    ui.add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("背景不透明度"));
-    OPACITY.with(|cell| cell.set(opacity));
+    if ui
+        .add(egui::Slider::new(&mut ops.config.bg_opacity, 0.0..=1.0).text("背景不透明度"))
+        .changed()
+    {
+        save(ops, state);
+    }
 
     if ui.button("更换显示字体").clicked() {
         if let Some(path) = pick_file("ttf") {

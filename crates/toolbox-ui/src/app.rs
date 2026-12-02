@@ -49,6 +49,13 @@ impl ToolboxApp {
 }
 
 impl eframe::App for ToolboxApp {
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        let fill = visuals.panel_fill;
+        let alpha = (self.ops.config.bg_opacity.clamp(0.0, 1.0) * 255.0) as u8;
+        egui::Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha)
+            .to_normalized_gamma_f32()
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.state.drain_messages();
 
@@ -105,11 +112,36 @@ impl eframe::App for ToolboxApp {
 
 pub fn run(state: AppState, config: Config, platform: WinPlatform) {
     let options = eframe::NativeOptions::default();
+    let visuals = if config.theme_light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
     let _ = eframe::run_native(
         "OsEasy ToolBox",
         options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(visuals);
             Ok(Box::new(ToolboxApp::new(state, config, platform)) as Box<dyn eframe::App>)
         }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+    use eframe::App as _;
+
+    #[test]
+    fn clear_color_follows_panel_fill_and_configured_opacity() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let config = Config {
+            bg_opacity: 0.25,
+            ..Default::default()
+        };
+        let app = ToolboxApp::new(AppState::new(rx), config, WinPlatform);
+        let color = app.clear_color(&egui::Visuals::dark());
+        assert!((color[3] - 0.25).abs() < 0.02, "{color:?}");
+    }
 }
