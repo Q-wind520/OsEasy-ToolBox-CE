@@ -75,8 +75,12 @@ impl ToolboxApp {
 }
 
 impl eframe::App for ToolboxApp {
-    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        let fill = visuals.panel_fill;
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        let fill = if self.ops.config.theme_light {
+            egui::Visuals::light().panel_fill
+        } else {
+            egui::Visuals::dark().panel_fill
+        };
         let alpha = (self.ops.config.bg_opacity.clamp(0.0, 1.0) * 255.0) as u8;
         egui::Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha)
             .to_normalized_gamma_f32()
@@ -160,6 +164,11 @@ pub fn run(state: AppState, config: Config, platform: WinPlatform) {
         "OsEasy ToolBox",
         options,
         Box::new(move |cc| {
+            cc.egui_ctx.set_theme(if config.theme_light {
+                egui::Theme::Light
+            } else {
+                egui::Theme::Dark
+            });
             cc.egui_ctx.set_visuals(visuals);
             if let Some(path) = font_path {
                 if let Err(error) = crate::theme::install_font(&cc.egui_ctx, &path) {
@@ -176,6 +185,20 @@ mod tests {
     use super::*;
     use crate::state::AppState;
     use eframe::App as _;
+
+    #[test]
+    fn clear_color_uses_config_theme_not_framework_visuals() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let config = Config {
+            theme_light: true,
+            bg_opacity: 1.0,
+            ..Default::default()
+        };
+        let app = ToolboxApp::new(AppState::new(rx), config, WinPlatform);
+        let color = app.clear_color(&egui::Visuals::dark());
+        let expected = egui::Visuals::light().panel_fill.to_normalized_gamma_f32();
+        assert_eq!(color[0], expected[0], "{color:?} vs {expected:?}");
+    }
 
     #[test]
     fn clear_color_follows_panel_fill_and_configured_opacity() {
