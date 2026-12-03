@@ -24,7 +24,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         .font_path
         .as_deref()
         .map(|path| path.to_string_lossy().to_string())
-        .unwrap_or_else(|| "未设置".to_string());
+        .unwrap_or_else(|| "系统默认（自动匹配中文字体）".to_string());
     let bg_path = state
         .bg_path
         .as_deref()

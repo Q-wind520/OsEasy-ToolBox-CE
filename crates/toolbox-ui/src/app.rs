@@ -1,5 +1,7 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use iced::font::Font;
 use iced::widget::image::Handle;
 use iced::widget::{button, column, container, image, row, scrollable, stack, text, Column, Row};
 use iced::{ContentFit, Element, Length, Task, Theme};
@@ -144,17 +146,33 @@ impl ToolboxApp {
     }
 }
 
+fn system_font_or_warn(state: &mut AppState) -> Option<(Cow<'static, [u8]>, Font)> {
+    let font = crate::theme::default_cjk_font();
+    if font.is_none() {
+        state.push_message(UiMessage::Error(
+            "未找到可用的中文字体，界面文字可能无法正常显示".into(),
+        ));
+    }
+    font
+}
+
 pub fn run(state: AppState, config: Config, platform: WinPlatform) {
     let mut state = state;
     let loaded_font = match config.font_path.as_deref() {
         Some(path) => match crate::theme::load_font(path) {
-            Ok((bytes, font)) => Some((bytes, font)),
+            Ok((bytes, font)) if crate::theme::font_supports_chinese(&bytes) => Some((bytes, font)),
+            Ok(_) => {
+                state.push_message(UiMessage::Error(
+                    "已保存的字体不包含中文字形，已改用系统默认中文字体".into(),
+                ));
+                system_font_or_warn(&mut state)
+            }
             Err(error) => {
                 state.push_message(UiMessage::Error(format!("字体加载失败：{error}")));
-                None
+                system_font_or_warn(&mut state)
             }
         },
-        None => None,
+        None => system_font_or_warn(&mut state),
     };
 
     let app = ToolboxApp::new(state, config, platform);
@@ -411,10 +429,15 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
         }
         UiMessage::PickFont => {
             let picked = rfd::FileDialog::new()
-                .add_filter("字体文件", &["ttf", "otf"])
+                .add_filter("字体文件", &["ttf", "otf", "ttc", "otc"])
                 .pick_file();
             if let Some(path) = picked {
                 match crate::theme::load_font(&path) {
+                    Ok((bytes, _)) if !crate::theme::font_supports_chinese(&bytes) => {
+                        app.state.push_message(UiMessage::Error(
+                            "该字体不包含中文字形，请选择支持中文的字体（例如微软雅黑）".into(),
+                        ));
+                    }
                     Ok(_) => {
                         app.state.font_path = Some(path.clone());
                         app.ops.config.font_path = Some(path);
