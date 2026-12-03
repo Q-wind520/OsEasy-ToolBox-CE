@@ -61,12 +61,18 @@ pub fn script_content(
         ScriptKind::Usb => concat!(
             "@ECHO OFF\n",
             "title OsEasyToolBoxUnlockUSBHeler\n\n",
-            "sc delete easyusbflt\n",
-            "sc delete easyusbflt\n",
-            "timeout 1\n",
-            "del C:\\Windows\\System32\\drivers\\easyusbflt.sys\n",
+            "rem easyusbflt is registered as the USB class upper filter. Remove that\n",
+            "rem registration before touching the driver, otherwise PnP keeps trying\n",
+            "rem to load a missing filter and a Windows To Go boot disk fails with\n",
+            "rem 0x7B (INACCESSIBLE_BOOT_DEVICE).\n",
+            "reg delete \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{36FC9E60-C465-11CF-8056-444553540000}\" /v UpperFilters /f >nul 2>&1\n\n",
+            "rem Only delete the driver file once the filter value is really gone.\n",
+            "reg query \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{36FC9E60-C465-11CF-8056-444553540000}\" /v UpperFilters >nul 2>&1\n",
+            "if errorlevel 1 del /F /Q \"C:\\Windows\\System32\\drivers\\easyusbflt.sys\" >nul 2>&1\n\n",
+            "sc stop easyusbflt >nul 2>&1\n",
+            "sc delete easyusbflt >nul 2>&1\n",
             "timeout 5\n",
-            "shutdown /l\n"
+            "shutdown /r /t 5\n"
         )
         .to_string(),
         ScriptKind::K => format!(
@@ -132,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn net_and_usb_scripts_contain_expected_commands() {
+    fn net_script_contains_expected_commands() {
         let net = script_content(
             ScriptKind::Net,
             Path::new(STUDENT_PATH),
@@ -143,7 +149,10 @@ mod tests {
         assert!(net.contains("taskkill /f /t /im MmcStudent.exe"), "{net}");
         assert!(net.contains(":a"), "{net}");
         assert!(net.contains("goto a"), "{net}");
+    }
 
+    #[test]
+    fn usb_script_removes_class_filter_before_deleting_driver() {
         let usb = script_content(
             ScriptKind::Usb,
             Path::new(STUDENT_PATH),
@@ -151,6 +160,23 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(usb.matches("sc delete easyusbflt").count(), 2, "{usb}");
+
+        assert!(
+            usb.contains(
+                r#"reg delete "HKLM\SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}" /v UpperFilters /f"#
+            ),
+            "{usb}"
+        );
+        assert!(usb.contains("reg query"), "{usb}");
+        assert!(usb.contains("if errorlevel 1"), "{usb}");
+        assert!(usb.contains("sc delete easyusbflt"), "{usb}");
+        assert!(usb.contains("shutdown /r"), "{usb}");
+        assert!(!usb.contains("shutdown /l"), "{usb}");
+
+        // Removing the class filter must happen before the driver file is deleted.
+        // Otherwise PnP keeps trying to load a missing filter, and a Windows To Go
+        // boot disk becomes inaccessible (0x7B INACCESSIBLE_BOOT_DEVICE).
+        assert!(usb.find("reg delete") < usb.find("easyusbflt.sys"), "{usb}");
+        assert!(usb.find("reg query") < usb.find("easyusbflt.sys"), "{usb}");
     }
 }
