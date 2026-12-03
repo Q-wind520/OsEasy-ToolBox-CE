@@ -1,98 +1,71 @@
-use std::path::PathBuf;
-
-use eframe::egui;
-use toolbox_core::{default_config_path, Ops};
-use toolbox_sys::WinPlatform;
-
 use crate::state::{AppState, UiMessage};
+use iced::widget::{button, column, row, slider, text};
+use iced::Element;
 
-fn pick_file(filter: &str) -> Option<PathBuf> {
-    rfd::FileDialog::new()
-        .add_filter(filter, &[filter])
-        .pick_file()
+pub fn opacity_percent(opacity: f32) -> u8 {
+    (opacity.clamp(0.0, 1.0) * 100.0).round() as u8
 }
 
-pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &mut Ops<WinPlatform>) {
-    ui.heading("外观");
-    ui.separator();
+pub fn view(state: &AppState) -> Element<'_, UiMessage> {
+    let light = button("浅色主题").on_press(UiMessage::ThemeChanged(true));
+    let light = if state.theme_light {
+        light.style(button::primary)
+    } else {
+        light.style(button::secondary)
+    };
+    let dark = button("深色主题").on_press(UiMessage::ThemeChanged(false));
+    let dark = if state.theme_light {
+        dark.style(button::secondary)
+    } else {
+        dark.style(button::primary)
+    };
 
-    if ui
-        .checkbox(&mut ops.config.theme_light, "亮色主题")
-        .changed()
-    {
-        let visuals = if ops.config.theme_light {
-            egui::Visuals::light()
-        } else {
-            egui::Visuals::dark()
-        };
-        ui.ctx().set_theme(if ops.config.theme_light {
-            egui::Theme::Light
-        } else {
-            egui::Theme::Dark
-        });
-        ui.ctx().set_visuals(visuals);
-        save(ops, state, default_config_path());
-    }
+    let font_path = state
+        .font_path
+        .as_deref()
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_else(|| "未设置".to_string());
+    let bg_path = state
+        .bg_path
+        .as_deref()
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_else(|| "未设置".to_string());
 
-    if ui
-        .add(egui::Slider::new(&mut ops.config.bg_opacity, 0.0..=1.0).text("背景不透明度"))
-        .changed()
-    {
-        save(ops, state, default_config_path());
-    }
-
-    if ui.button("更换显示字体").clicked() {
-        if let Some(path) = pick_file("ttf") {
-            match crate::theme::install_font(ui.ctx(), &path) {
-                Ok(()) => {
-                    ops.config.font_path = Some(path);
-                    save(ops, state, default_config_path());
-                }
-                Err(error) => {
-                    state.push_message(UiMessage::Toast(format!("字体加载失败：{error}")))
-                }
-            }
-        }
-    }
-    if ui.button("更换背景图片").clicked() {
-        if let Some(path) = pick_file("png") {
-            ops.config.bg_path = Some(path);
-            save(ops, state, default_config_path());
-        }
-    }
-    if ui.button("清除历史路径记忆").clicked() {
-        crate::theme::reset_font(ui.ctx());
-        ops.config.font_path = None;
-        ops.config.bg_path = None;
-        save(ops, state, default_config_path());
-    }
-}
-
-fn save(ops: &Ops<WinPlatform>, state: &mut AppState, path: &std::path::Path) {
-    if let Err(error) = ops.config.save(path) {
-        state.push_message(UiMessage::Error(error));
-    }
+    column![
+        text("外观设置").size(20),
+        text("主题").size(14),
+        row![light, dark].spacing(8),
+        text("背景不透明度").size(14),
+        slider(
+            0u8..=100u8,
+            opacity_percent(state.bg_opacity),
+            move |value| UiMessage::OpacityChanged(f32::from(value) / 100.0)
+        )
+        .on_release(UiMessage::OpacityReleased),
+        text(format!("当前不透明度：{:.2}", state.bg_opacity)).size(12),
+        text(format!("显示字体：{font_path}")).size(12),
+        text(format!("背景图片：{bg_path}")).size(12),
+        row![
+            button("更换显示字体").on_press(UiMessage::PickFont),
+            button("更换背景图片").on_press(UiMessage::PickBackground),
+        ]
+        .spacing(8),
+        button("清除历史路径记忆").on_press(UiMessage::ClearAppearance),
+    ]
+    .spacing(10)
+    .into()
 }
 
 #[cfg(test)]
 mod tests {
-    use toolbox_core::{Config, Ops};
-    use toolbox_sys::WinPlatform;
-
-    use crate::state::AppState;
+    use crate::pages::appearance::opacity_percent;
 
     #[test]
-    fn successful_save_does_not_show_a_toast() {
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let mut state = AppState::new(rx, vec![]);
-        let ops = Ops {
-            platform: WinPlatform,
-            config: Config::default(),
-        };
-        let path = std::env::temp_dir().join("os-easy-toolbox-silent-save.json");
-        let _ = std::fs::remove_file(&path);
-        super::save(&ops, &mut state, &path);
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(state.toast, None);
+    fn opacity_percent_clamps_and_rounds() {
+        assert_eq!(opacity_percent(0.0), 0);
+        assert_eq!(opacity_percent(0.25), 25);
+        assert_eq!(opacity_percent(0.999), 100);
+        assert_eq!(opacity_percent(-1.0), 0);
+        assert_eq!(opacity_percent(2.0), 100);
     }
 }

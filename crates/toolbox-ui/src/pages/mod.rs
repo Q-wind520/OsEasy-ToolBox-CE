@@ -6,9 +6,7 @@ pub mod dll;
 pub mod other;
 pub mod process;
 
-use toolbox_core::{Result, ServiceStatus};
-
-use crate::state::{AppState, UiMessage};
+use toolbox_core::ServiceStatus;
 
 pub fn service_label(status: ServiceStatus) -> &'static str {
     match status {
@@ -23,13 +21,6 @@ pub fn replace_status_label(installed: bool) -> &'static str {
         "已替换"
     } else {
         "未替换"
-    }
-}
-
-pub(crate) fn report(state: &mut AppState, outcome: Result<()>) {
-    match outcome {
-        Ok(()) => state.push_message(UiMessage::Toast("操作成功".into())),
-        Err(error) => state.push_message(UiMessage::Error(error)),
     }
 }
 

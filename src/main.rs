@@ -69,8 +69,7 @@ fn main() {
         }
     }
 
-    let (_tx, rx) = std::sync::mpsc::channel();
-    let mut state = toolbox_ui::state::AppState::new(rx, logs);
+    let mut state = toolbox_ui::state::AppState::new(logs, &ops.config);
     state.confirm_autodesk_rename = first_launch;
     toolbox_ui::run(state, ops.config, platform);
 }

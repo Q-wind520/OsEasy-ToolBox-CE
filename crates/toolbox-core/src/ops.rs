@@ -1,7 +1,10 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{Config, Platform, Result, ScriptKind, ServiceStatus, ToolError, SCRIPT_DIR};
+use crate::{
+    script_content, script_file_name, Config, Platform, Result, ScriptKind, ServiceStatus,
+    ToolError, SCRIPT_DIR,
+};
 
 pub struct Ops<P: Platform> {
     pub platform: P,
@@ -11,6 +14,35 @@ pub struct Ops<P: Platform> {
 impl<P: Platform> Ops<P> {
     pub fn set_service(&self, start: bool) -> Result<()> {
         self.platform.set_service("MMPC", start)
+    }
+
+    /// Starts the root service when it is not running, stops it otherwise.
+    /// Returns the state the service was switched to.
+    pub fn toggle_service(&self) -> Result<ServiceStatus> {
+        let status = self.platform.service_status("MMPC")?;
+        let start = status != ServiceStatus::Running;
+        self.platform.set_service("MMPC", start)?;
+        Ok(if start {
+            ServiceStatus::Running
+        } else {
+            ServiceStatus::Stopped
+        })
+    }
+
+    /// Writes the script for `kind` with the current student configuration and
+    /// launches it through the platform.
+    pub fn write_and_run_script(&self, kind: ScriptKind) -> Result<()> {
+        let name = script_file_name(kind);
+        let content = script_content(
+            kind,
+            &self.config.student_path,
+            &self.config.student_exe_name,
+            true,
+            false,
+        );
+        let path = Path::new(SCRIPT_DIR).join(name);
+        self.platform.write_file(&path, &content)?;
+        self.platform.run_script(&path)
     }
 
     pub fn suspend_student(&self) -> Result<()> {
@@ -93,6 +125,7 @@ mod tests {
     #[derive(Default)]
     struct MockPlatform {
         calls: RefCell<Vec<String>>,
+        last_write: RefCell<Option<(std::path::PathBuf, String)>>,
         status: ServiceStatus,
         helper_exists: bool,
         backup_exists: bool,
@@ -189,10 +222,11 @@ mod tests {
                 _ => false,
             }
         }
-        fn write_file(&self, path: &Path, _content: &str) -> Result<()> {
+        fn write_file(&self, path: &Path, content: &str) -> Result<()> {
             self.calls
                 .borrow_mut()
                 .push(format!("write:{}", path.display()));
+            *self.last_write.borrow_mut() = Some((path.to_path_buf(), content.to_string()));
             Ok(())
         }
     }
@@ -201,6 +235,67 @@ mod tests {
         crate::Ops {
             platform,
             config: Config::default(),
+        }
+    }
+
+    #[test]
+    fn toggle_service_starts_a_stopped_service() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Stopped,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        match ops.toggle_service() {
+            Ok(ServiceStatus::Running) => {}
+            other => panic!("expected running, got {other:?}"),
+        }
+        let calls = ops.platform.calls();
+        assert!(
+            calls.iter().any(|call| call == "service:MMPC:true"),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn toggle_service_stops_a_running_service() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Running,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        match ops.toggle_service() {
+            Ok(ServiceStatus::Stopped) => {}
+            other => panic!("expected stopped, got {other:?}"),
+        }
+        let calls = ops.platform.calls();
+        assert!(
+            calls.iter().any(|call| call == "service:MMPC:false"),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn write_and_run_script_writes_the_matching_script_before_running_it() {
+        let ops = ops(MockPlatform::default());
+        match ops.write_and_run_script(ScriptKind::Net) {
+            Ok(()) => {}
+            Err(error) => panic!("write_and_run failed: {error}"),
+        }
+        let calls = ops.platform.calls();
+        let write = calls.iter().position(|call| call.starts_with("write:"));
+        let run = calls.iter().position(|call| call.starts_with("script:"));
+        assert!(write.is_some(), "{calls:?}");
+        assert!(run.is_some(), "{calls:?}");
+        assert!(write < run, "{calls:?}");
+        assert!(calls[run.unwrap_or(0)].ends_with("net.bat"), "{calls:?}");
+
+        let written = ops.platform.last_write.borrow().clone();
+        match written {
+            Some((path, content)) => {
+                assert!(path.ends_with("net.bat"), "{}", path.display());
+                assert!(content.contains("taskkill"), "{content}");
+            }
+            None => panic!("script content was not written"),
         }
     }
 

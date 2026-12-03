@@ -1,10 +1,17 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use eframe::egui;
-use toolbox_core::{Config, Ops, Platform};
+use iced::widget::image::Handle;
+use iced::widget::{button, column, container, image, row, scrollable, stack, text, Column, Row};
+use iced::{ContentFit, Element, Length, Task, Theme};
+use toolbox_core::{
+    default_config_path, Config, DllResult, Ops, Platform, Result, ScriptKind, ServiceStatus,
+    SCRIPT_DIR,
+};
+use toolbox_sys::dll::dll_functions;
 use toolbox_sys::WinPlatform;
 
-use crate::state::AppState;
+use crate::pages::{about, appearance, broadcast, command, dll, other, process, service_label};
+use crate::state::{AppState, UiMessage};
 
 const TABS: [&str; 7] = [
     "进程管理",
@@ -17,61 +24,43 @@ const TABS: [&str; 7] = [
 ];
 
 const AUTODESK_DLL: &str = r"C:\Program Files\Autodesk\Autodesk Sync\AdSyncNamespace.dll";
+const AUTODESK_BACKUP: &str = r"C:\Program Files\Autodesk\Autodesk Sync\AdSyncNamespace.dll.bak";
+const GITHUB_URL: &str = "https://github.com/ZiHaoSaMa66/OsEasy-ToolBox";
 
 pub struct ToolboxApp {
     state: AppState,
     ops: Ops<WinPlatform>,
     selected: usize,
-    bg_texture: Option<egui::TextureHandle>,
-    bg_texture_path: Option<std::path::PathBuf>,
-    font_path_applied: Option<std::path::PathBuf>,
+    bg_handle: Option<Handle>,
+    bg_handle_path: Option<PathBuf>,
 }
 
 impl ToolboxApp {
     pub fn new(state: AppState, config: Config, platform: WinPlatform) -> Self {
-        Self {
+        let mut app = Self {
             state,
             ops: Ops { platform, config },
             selected: 0,
-            bg_texture: None,
-            bg_texture_path: None,
-            font_path_applied: None,
-        }
+            bg_handle: None,
+            bg_handle_path: None,
+        };
+        app.sync_background();
+        app.refresh_replace_status();
+        app
     }
 
-    fn sync_font(&mut self, ctx: &egui::Context) {
-        let wanted = self.ops.config.font_path.clone();
-        if wanted == self.font_path_applied {
-            return;
-        }
-        self.font_path_applied = wanted.clone();
-        match &wanted {
-            Some(path) => {
-                if let Err(error) = crate::theme::install_font(ctx, path) {
-                    self.state.push_message(crate::state::UiMessage::Error(
-                        toolbox_core::ToolError::InvalidCommand(format!("字体加载失败：{error}")),
-                    ));
-                }
-            }
-            None => crate::theme::reset_font(ctx),
-        }
-    }
-
-    fn sync_background(&mut self, ctx: &egui::Context) {
+    fn sync_background(&mut self) {
         let wanted = self.ops.config.bg_path.clone();
-        if wanted == self.bg_texture_path {
+        if wanted == self.bg_handle_path {
             return;
         }
-        self.bg_texture_path = wanted.clone();
-        self.bg_texture = match &wanted {
-            Some(path) => match crate::theme::load_texture(ctx, path) {
-                Ok(texture) => Some(texture),
+        self.bg_handle_path = wanted.clone();
+        self.bg_handle = match &wanted {
+            Some(path) => match crate::theme::load_texture(path) {
+                Ok(handle) => Some(handle),
                 Err(error) => {
-                    self.state.push_message(crate::state::UiMessage::Error(
-                        toolbox_core::ToolError::InvalidCommand(format!(
-                            "背景图片加载失败：{error}"
-                        )),
-                    ));
+                    self.state
+                        .push_message(UiMessage::Error(format!("背景图片加载失败：{error}")));
                     None
                 }
             },
@@ -79,181 +68,555 @@ impl ToolboxApp {
         };
     }
 
+    fn refresh_replace_status(&mut self) {
+        let installed = self
+            .ops
+            .platform
+            .file_exists(&self.ops.config.student_path.join("ScreenRender_Y.exe"));
+        self.state.set_replace_installed(installed);
+    }
+
     fn rename_autodesk(&mut self) {
         let source = Path::new(AUTODESK_DLL);
-        let backup = Path::new(r"C:\Program Files\Autodesk\Autodesk Sync\AdSyncNamespace.dll.bak");
+        let backup = Path::new(AUTODESK_BACKUP);
         if source.exists() {
             match self.ops.platform.rename(source, backup) {
-                Ok(()) => self.state.push_message(crate::state::UiMessage::Toast(
-                    "已重命名 Autodesk 冲突 DLL".into(),
-                )),
-                Err(e) => self.state.push_message(crate::state::UiMessage::Error(e)),
+                Ok(()) => self
+                    .state
+                    .push_message(UiMessage::Toast("已重命名 Autodesk 冲突 DLL".into())),
+                Err(error) => self.state.push_message(UiMessage::Error(error.to_string())),
             }
+        } else {
+            self.state.push_message(UiMessage::Toast(
+                "未找到 Autodesk 冲突 DLL，无需重命名".into(),
+            ));
         }
         self.state.confirm_autodesk(false);
     }
-}
 
-impl eframe::App for ToolboxApp {
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        let fill = if self.ops.config.theme_light {
-            egui::Visuals::light().panel_fill
-        } else {
-            egui::Visuals::dark().panel_fill
-        };
-        let alpha = (self.ops.config.bg_opacity.clamp(0.0, 1.0) * 255.0) as u8;
-        egui::Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha)
-            .to_normalized_gamma_f32()
+    fn report(&mut self, outcome: Result<()>, success: &str) {
+        match outcome {
+            Ok(()) => self
+                .state
+                .push_message(UiMessage::Toast(success.to_string())),
+            Err(error) => self.state.push_message(UiMessage::Error(error.to_string())),
+        }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.state.drain_messages();
-        self.sync_background(ui.ctx());
-        self.sync_font(ui.ctx());
-
-        if let Some(texture) = &self.bg_texture {
-            let alpha = (self.ops.config.bg_opacity.clamp(0.0, 1.0) * 255.0) as u8;
-            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            ui.painter().image(
-                texture.id(),
-                ui.ctx().viewport_rect(),
-                uv,
-                egui::Color32::from_white_alpha(alpha),
-            );
-        }
-
-        ui.horizontal_wrapped(|ui| {
-            for (index, label) in TABS.iter().enumerate() {
-                if ui
-                    .selectable_label(self.selected == index, *label)
-                    .clicked()
-                {
-                    self.selected = index;
-                }
+    fn save_config(&mut self) -> bool {
+        let path = default_config_path();
+        match self.ops.config.save(path) {
+            Ok(()) => true,
+            Err(error) => {
+                self.state.push_message(UiMessage::Error(error.to_string()));
+                false
             }
-        });
-        ui.separator();
-        if let Some(toast) = self.state.toast.clone() {
-            let fill = if self.ops.config.theme_light {
-                egui::Color32::from_gray(235)
-            } else {
-                egui::Color32::from_gray(55)
-            };
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(egui::Margin::symmetric(8, 4))
-                .corner_radius(4)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(&toast);
-                        if ui.button("×").clicked() {
-                            self.state.toast = None;
-                        }
-                    });
-                });
-            ui.separator();
         }
+    }
+
+    fn save_command(&mut self, command: &str, success: &str) {
+        let path = Path::new(SCRIPT_DIR).join("SCCMD.txt");
+        match self.ops.platform.write_file(&path, command) {
+            Ok(()) => self
+                .state
+                .push_message(UiMessage::Toast(success.to_string())),
+            Err(error) => self.state.push_message(UiMessage::Error(error.to_string())),
+        }
+    }
+
+    fn helper_source() -> Option<PathBuf> {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("ScreenRender_Helper.exe")))
+    }
+
+    fn page(&self) -> Element<'_, UiMessage> {
         match self.selected {
-            0 => crate::pages::process::ui(ui, &mut self.state, &self.ops),
-            1 => crate::pages::other::ui(ui, &mut self.state, &self.ops),
-            2 => crate::pages::broadcast::ui(ui, &mut self.state, &self.ops),
-            3 => crate::pages::command::ui(ui, &mut self.state, &self.ops),
-            4 => crate::pages::dll::ui(ui, &mut self.state, &self.ops),
-            5 => crate::pages::appearance::ui(ui, &mut self.state, &mut self.ops),
-            6 => crate::pages::about::ui(ui, &mut self.state, &self.ops),
-            _ => {
-                ui.label(format!("页面：{}（功能实现中）", TABS[self.selected]));
-            }
-        }
-
-        ui.separator();
-        let mut clear_logs = false;
-        ui.collapsing("日志", |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(140.0)
-                .show(ui, |ui| {
-                    for line in &self.state.logs {
-                        ui.label(line);
-                    }
-                });
-            if ui.button("清空日志").clicked() {
-                clear_logs = true;
-            }
-        });
-        if clear_logs {
-            self.state.logs.clear();
-        }
-
-        let ctx = ui.ctx().clone();
-        let mut confirmed = false;
-        if self.state.confirm_autodesk_rename {
-            egui::Window::new("首次启动").show(&ctx, |ui| {
-                ui.label("是否重命名 Autodesk 冲突 DLL（AdSyncNamespace.dll）？");
-                if ui.button("确认").clicked() {
-                    confirmed = true;
-                }
-                if ui.button("取消").clicked() {
-                    self.state.confirm_autodesk(false);
-                }
-            });
-        }
-        if confirmed {
-            self.rename_autodesk();
+            0 => process::view(&self.state),
+            1 => other::view(&self.state),
+            2 => broadcast::view(&self.state),
+            3 => command::view(&self.state),
+            4 => dll::view(&self.state),
+            5 => appearance::view(&self.state),
+            6 => about::view(),
+            _ => text("未知页面").into(),
         }
     }
 }
 
 pub fn run(state: AppState, config: Config, platform: WinPlatform) {
-    let options = eframe::NativeOptions::default();
-    let visuals = if config.theme_light {
-        egui::Visuals::light()
-    } else {
-        egui::Visuals::dark()
+    let mut state = state;
+    let loaded_font = match config.font_path.as_deref() {
+        Some(path) => match crate::theme::load_font(path) {
+            Ok((bytes, font)) => Some((bytes, font)),
+            Err(error) => {
+                state.push_message(UiMessage::Error(format!("字体加载失败：{error}")));
+                None
+            }
+        },
+        None => None,
     };
-    let _ = eframe::run_native(
-        "OsEasy ToolBox",
-        options,
-        Box::new(move |cc| {
-            cc.egui_ctx.set_theme(if config.theme_light {
-                egui::Theme::Light
+
+    let app = ToolboxApp::new(state, config, platform);
+
+    let mut application = iced::application("OsEasy Tool Box", update, view)
+        .window(iced::window::Settings {
+            size: (800.0, 600.0).into(),
+            min_size: Some((640.0, 480.0).into()),
+            resizable: true,
+            visible: true,
+            ..Default::default()
+        })
+        .theme(|app: &ToolboxApp| {
+            if app.state.theme_light {
+                Theme::Light
             } else {
-                egui::Theme::Dark
-            });
-            cc.egui_ctx.set_visuals(visuals);
-            Ok(Box::new(ToolboxApp::new(state, config, platform)) as Box<dyn eframe::App>)
-        }),
-    );
+                Theme::Dark
+            }
+        });
+
+    if let Some((bytes, font)) = loaded_font {
+        application = application.font(bytes).default_font(font);
+    }
+
+    application
+        .run_with(move || (app, Task::none()))
+        .unwrap_or_else(|error| {
+            eprintln!("Failed to run iced application: {error}");
+            std::process::exit(1);
+        });
+}
+
+fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
+    match message {
+        UiMessage::Toast(_) | UiMessage::Error(_) => {
+            app.state.push_message(message);
+        }
+        UiMessage::SelectTab(index) => {
+            app.selected = index;
+            if index == 2 {
+                app.refresh_replace_status();
+            }
+        }
+        UiMessage::DismissToast => {
+            app.state.toast = None;
+        }
+        UiMessage::ToggleLogs => {
+            app.state.toggle_logs();
+        }
+        UiMessage::ClearLogs => {
+            app.state.clear_logs();
+        }
+        UiMessage::QueryServiceStatus => match app.ops.platform.service_status("MMPC") {
+            Ok(status) => app.state.push_message(UiMessage::Toast(format!(
+                "根服务状态：{}",
+                service_label(status)
+            ))),
+            Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+        },
+        UiMessage::ToggleService => match app.ops.toggle_service() {
+            Ok(ServiceStatus::Running) => app
+                .state
+                .push_message(UiMessage::Toast("根服务已启动".into())),
+            Ok(_) => app
+                .state
+                .push_message(UiMessage::Toast("根服务已停止".into())),
+            Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+        },
+        UiMessage::SuspendStudent => {
+            let outcome = app.ops.suspend_student();
+            app.report(outcome, "学生端已挂起");
+        }
+        UiMessage::ResumeStudent => {
+            let outcome = app.ops.resume_student();
+            app.report(outcome, "学生端已恢复");
+        }
+        UiMessage::StartStudent => {
+            let exe =
+                Path::new(&app.ops.config.student_path).join(&app.ops.config.student_exe_name);
+            match std::process::Command::new(exe).spawn() {
+                Ok(_) => app
+                    .state
+                    .push_message(UiMessage::Toast("学生端已启动".into())),
+                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            }
+        }
+        UiMessage::RegisterStickyKey => {
+            let outcome = app.ops.register_sticky_key(ScriptKind::K);
+            app.report(outcome, "粘滞键替换已注册");
+        }
+        UiMessage::Screenshot => {
+            let target = Path::new(SCRIPT_DIR).join("screenshot.bmp");
+            let outcome = app.ops.platform.screenshot(&target);
+            app.report(outcome, "截图已保存");
+        }
+        UiMessage::RunDaemon => {
+            let target = Path::new(SCRIPT_DIR).join("k.bat");
+            let outcome = app.ops.platform.run_script(&target);
+            app.report(outcome, "守护进程已启动");
+        }
+        UiMessage::DeleteScripts => {
+            for name in toolbox_core::script_names() {
+                let _ = app
+                    .ops
+                    .platform
+                    .remove_file(&Path::new(SCRIPT_DIR).join(name));
+            }
+            app.state
+                .push_message(UiMessage::Toast("已尝试删除脚本文件".into()));
+        }
+        UiMessage::DeleteDriver => {
+            let outcome = app.ops.write_and_run_script(ScriptKind::D);
+            app.report(outcome, "删除驱动脚本已执行");
+        }
+        UiMessage::StopNetworkService => {
+            let outcome = app.ops.write_and_run_script(ScriptKind::Net);
+            app.report(outcome, "网络管控脚本已执行");
+        }
+        UiMessage::StopUsbService => {
+            let outcome = app.ops.write_and_run_script(ScriptKind::Usb);
+            app.report(outcome, "USB 管控脚本已执行");
+        }
+        UiMessage::RestoreBackups => {
+            let outcome = app.ops.restore_screenrender();
+            app.report(outcome, "已恢复原始 ScreenRender");
+            app.refresh_replace_status();
+        }
+        UiMessage::RegisterV2Key => {
+            let outcome = app.ops.register_sticky_key(ScriptKind::Kv2);
+            app.report(outcome, "V2 击杀脚本已注册");
+        }
+        UiMessage::ReplaceScreenRender => match ToolboxApp::helper_source() {
+            Some(path) => {
+                let outcome = app.ops.replace_screenrender(&path);
+                app.report(outcome, "ScreenRender 已替换为拦截程序");
+                app.refresh_replace_status();
+            }
+            None => app
+                .state
+                .push_message(UiMessage::Toast("未找到 ScreenRender_Helper.exe".into())),
+        },
+        UiMessage::RestoreScreenRender => {
+            let outcome = app.ops.restore_screenrender();
+            app.report(outcome, "原始 ScreenRender 已还原");
+            app.refresh_replace_status();
+        }
+        UiMessage::ReadInterceptedCommand => {
+            let path = Path::new(SCRIPT_DIR).join("SCCMD.txt");
+            match std::fs::read_to_string(&path) {
+                Ok(command) => app.state.push_message(UiMessage::Toast(command)),
+                Err(_) => app
+                    .state
+                    .push_message(UiMessage::Toast("未拦截到控制命令参数".into())),
+            }
+        }
+        UiMessage::RegisterHotkey { id, mods, vk } => {
+            let outcome = app.ops.platform.register_hotkey(id, mods, vk);
+            app.report(outcome, "全局热键已注册");
+        }
+        UiMessage::CallDll(index) => {
+            let specs = dll_functions();
+            match specs.get(index) {
+                Some(spec) => {
+                    let path = app.ops.config.student_path.join(spec.relative_path);
+                    match app.ops.platform.call_dll(&path, spec.func) {
+                        Ok(DllResult::I32(value)) => app.state.push_message(UiMessage::Toast(
+                            format!("DLL 调用成功（返回值 {value}）"),
+                        )),
+                        Ok(DllResult::U32(value)) => app.state.push_message(UiMessage::Toast(
+                            format!("DLL 调用成功（返回值 {value}）"),
+                        )),
+                        Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+                    }
+                }
+                None => app
+                    .state
+                    .push_message(UiMessage::Toast("未知的 DLL 调用".into())),
+            }
+        }
+        UiMessage::TeacherIpChanged(ip) => {
+            app.state.teacher_ip = ip;
+        }
+        UiMessage::FullCommandChanged(command) => {
+            app.state.full_command = command;
+        }
+        UiMessage::GenerateCommand => match command::generate_command(&app.state.teacher_ip) {
+            Ok(generated) => {
+                app.state.full_command = generated.clone();
+                app.save_command(&generated, "广播命令已保存");
+            }
+            Err(error) => app
+                .state
+                .push_message(UiMessage::Toast(format!("生成失败：{error}"))),
+        },
+        UiMessage::SaveFullCommand => {
+            let command = app.state.full_command.clone();
+            app.save_command(&command, "广播命令已保存");
+        }
+        UiMessage::AutoReplaceLocalIp => match command::replace_local_ip(&app.state.full_command) {
+            Ok(replaced) => {
+                app.state.full_command = replaced.clone();
+                app.save_command(&replaced, "本地 IP 已替换并保存");
+            }
+            Err(error) => app
+                .state
+                .push_message(UiMessage::Toast(format!("替换失败：{error}"))),
+        },
+        UiMessage::ExtractCommandFromLog => match command::command_from_log() {
+            Ok(extracted) => {
+                app.state.full_command = extracted.clone();
+                app.save_command(&extracted, "已从日志提取广播命令");
+            }
+            Err(error) => app
+                .state
+                .push_message(UiMessage::Toast(format!("提取失败：{error}"))),
+        },
+        UiMessage::CopyCommand => {
+            let command = app.state.full_command.clone();
+            if command.is_empty() {
+                app.state
+                    .push_message(UiMessage::Toast("没有可复制的命令".into()));
+            } else {
+                app.state
+                    .push_message(UiMessage::Toast("命令已复制到剪贴板".into()));
+                return iced::clipboard::write(command);
+            }
+        }
+        UiMessage::ThemeChanged(light) => {
+            app.state.theme_light = light;
+            app.ops.config.theme_light = light;
+            if app.save_config() {
+                app.state.push_message(UiMessage::Toast(
+                    if light {
+                        "已切换为浅色主题"
+                    } else {
+                        "已切换为深色主题"
+                    }
+                    .into(),
+                ));
+            }
+        }
+        UiMessage::OpacityChanged(opacity) => {
+            let opacity = opacity.clamp(0.0, 1.0);
+            app.state.bg_opacity = opacity;
+            app.ops.config.bg_opacity = opacity;
+        }
+        UiMessage::OpacityReleased => {
+            if app.save_config() {
+                app.state.push_message(UiMessage::Toast(format!(
+                    "背景不透明度已保存（{:.0}%）",
+                    app.state.bg_opacity * 100.0
+                )));
+            }
+        }
+        UiMessage::PickFont => {
+            let picked = rfd::FileDialog::new()
+                .add_filter("字体文件", &["ttf", "otf"])
+                .pick_file();
+            if let Some(path) = picked {
+                match crate::theme::load_font(&path) {
+                    Ok(_) => {
+                        app.state.font_path = Some(path.clone());
+                        app.ops.config.font_path = Some(path);
+                        if app.save_config() {
+                            app.state.push_message(UiMessage::Toast(
+                                "字体已保存，重启程序后生效".into(),
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        app.state
+                            .push_message(UiMessage::Error(format!("字体加载失败：{error}")));
+                    }
+                }
+            }
+        }
+        UiMessage::PickBackground => {
+            let picked = rfd::FileDialog::new()
+                .add_filter("图片文件", &["png", "jpg", "jpeg"])
+                .pick_file();
+            if let Some(path) = picked {
+                app.state.bg_path = Some(path.clone());
+                app.ops.config.bg_path = Some(path);
+                app.save_config();
+                app.sync_background();
+            }
+        }
+        UiMessage::ClearAppearance => {
+            app.state.font_path = None;
+            app.state.bg_path = None;
+            app.ops.config.font_path = None;
+            app.ops.config.bg_path = None;
+            app.sync_background();
+            if app.save_config() {
+                app.state.push_message(UiMessage::Toast(
+                    "外观路径记忆已清除，重启程序后字体恢复默认".into(),
+                ));
+            }
+        }
+        UiMessage::ConfirmAutodeskRename(confirmed) => {
+            app.state.confirm_autodesk(confirmed);
+            if confirmed {
+                app.rename_autodesk();
+            }
+        }
+        UiMessage::OpenGithub => {
+            use std::os::windows::process::CommandExt;
+
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            match std::process::Command::new("cmd")
+                .args(["/C", "start", "", GITHUB_URL])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
+                Ok(_) => {}
+                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            }
+        }
+    }
+    Task::none()
+}
+
+fn view(app: &ToolboxApp) -> Element<'_, UiMessage> {
+    let tab_buttons: Vec<Element<'_, UiMessage>> = TABS
+        .iter()
+        .enumerate()
+        .map(|(index, label)| {
+            let selected = app.selected == index;
+            button(*label)
+                .on_press(UiMessage::SelectTab(index))
+                .style(if selected {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .into()
+        })
+        .collect();
+    let tabs = Row::with_children(tab_buttons).spacing(4).wrap();
+
+    let toast: Element<'_, UiMessage> = match &app.state.toast {
+        Some(message) => container(
+            row![
+                text(message.as_str()).width(Length::Fill),
+                button("×").on_press(UiMessage::DismissToast),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([6, 10])
+        .width(Length::Fill)
+        .style(container::rounded_box)
+        .into(),
+        None => text("").into(),
+    };
+
+    let page = scrollable(app.page())
+        .height(Length::Fill)
+        .width(Length::Fill);
+
+    let log_section: Element<'_, UiMessage> = if app.state.logs_open {
+        let lines: Vec<Element<'_, UiMessage>> = app
+            .state
+            .logs
+            .iter()
+            .map(|line| text(line.as_str()).size(12).into())
+            .collect();
+        let body: Element<'_, UiMessage> = if lines.is_empty() {
+            text("暂无日志").size(12).into()
+        } else {
+            Column::with_children(lines).spacing(2).into()
+        };
+        let panel = container(scrollable(body).height(140))
+            .padding(8)
+            .width(Length::Fill)
+            .style(container::rounded_box);
+        column![
+            row![
+                button("收起日志").on_press(UiMessage::ToggleLogs),
+                button("清空日志").on_press(UiMessage::ClearLogs),
+            ]
+            .spacing(8),
+            panel,
+        ]
+        .spacing(6)
+        .into()
+    } else {
+        button("展开日志").on_press(UiMessage::ToggleLogs).into()
+    };
+
+    let main = column![tabs, toast, page, log_section]
+        .spacing(8)
+        .padding(12)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    let mut root: Element<'_, UiMessage> = match &app.bg_handle {
+        Some(handle) => {
+            let background = image(handle.clone())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .content_fit(ContentFit::Cover)
+                .opacity(app.state.bg_opacity);
+            stack![
+                background,
+                container(main).width(Length::Fill).height(Length::Fill)
+            ]
+            .into()
+        }
+        None => container(main)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+    };
+
+    if app.state.confirm_autodesk_rename {
+        let dialog = container(
+            column![
+                text("首次启动").size(20),
+                text("是否重命名 Autodesk 冲突 DLL（AdSyncNamespace.dll）？"),
+                row![
+                    button("确认").on_press(UiMessage::ConfirmAutodeskRename(true)),
+                    button("取消").on_press(UiMessage::ConfirmAutodeskRename(false)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12),
+        )
+        .padding(20)
+        .width(Length::Fixed(460.0))
+        .style(container::bordered_box);
+
+        root = stack![root, container(dialog).center(Length::Fill)].into();
+    }
+
+    root
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::state::AppState;
-    use eframe::App as _;
+    use std::path::Path;
+
+    use crate::app::ToolboxApp;
 
     #[test]
-    fn clear_color_uses_config_theme_not_framework_visuals() {
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let config = Config {
-            theme_light: true,
-            bg_opacity: 1.0,
-            ..Default::default()
-        };
-        let app = ToolboxApp::new(AppState::new(rx, vec![]), config, WinPlatform);
-        let color = app.clear_color(&egui::Visuals::dark());
-        let expected = egui::Visuals::light().panel_fill.to_normalized_gamma_f32();
-        assert_eq!(color[0], expected[0], "{color:?} vs {expected:?}");
-    }
-
-    #[test]
-    fn clear_color_follows_panel_fill_and_configured_opacity() {
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let config = Config {
-            bg_opacity: 0.25,
-            ..Default::default()
-        };
-        let app = ToolboxApp::new(AppState::new(rx, vec![]), config, WinPlatform);
-        let color = app.clear_color(&egui::Visuals::dark());
-        assert!((color[3] - 0.25).abs() < 0.02, "{color:?}");
+    fn helper_source_points_next_to_the_running_executable() {
+        match ToolboxApp::helper_source() {
+            Some(path) => {
+                assert!(
+                    path.ends_with("ScreenRender_Helper.exe"),
+                    "{}",
+                    path.display()
+                );
+                assert_eq!(
+                    path.parent(),
+                    std::env::current_exe()
+                        .ok()
+                        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+                        .as_deref()
+                );
+            }
+            None => panic!("current exe has no parent directory"),
+        }
     }
 }

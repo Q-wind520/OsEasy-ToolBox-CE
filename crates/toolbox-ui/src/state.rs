@@ -1,10 +1,59 @@
-use std::sync::mpsc::Receiver;
+use std::path::PathBuf;
 
-use toolbox_core::ToolError;
+use toolbox_core::Config;
 
+pub const MAX_LOG_LINES: usize = 500;
+
+#[derive(Debug, Clone)]
 pub enum UiMessage {
     Toast(String),
-    Error(ToolError),
+    Error(String),
+    SelectTab(usize),
+    DismissToast,
+    ToggleLogs,
+    ClearLogs,
+    // 进程管理
+    QueryServiceStatus,
+    ToggleService,
+    SuspendStudent,
+    ResumeStudent,
+    StartStudent,
+    RegisterStickyKey,
+    Screenshot,
+    RunDaemon,
+    // 其他管理
+    DeleteScripts,
+    DeleteDriver,
+    StopNetworkService,
+    StopUsbService,
+    RestoreBackups,
+    RegisterV2Key,
+    // 广播管理
+    ReplaceScreenRender,
+    RestoreScreenRender,
+    ReadInterceptedCommand,
+    RegisterHotkey { id: u32, mods: u32, vk: u32 },
+    // DLL 工具
+    CallDll(usize),
+    // 广播命令
+    TeacherIpChanged(String),
+    FullCommandChanged(String),
+    GenerateCommand,
+    SaveFullCommand,
+    AutoReplaceLocalIp,
+    ExtractCommandFromLog,
+    CopyCommand,
+    // 外观
+    ThemeChanged(bool),
+    OpacityChanged(f32),
+    OpacityReleased,
+    PickFont,
+    PickBackground,
+    ClearAppearance,
+    // Autodesk
+    ConfirmAutodeskRename(bool),
+    // 关于
+    OpenGithub,
 }
 
 pub struct AppState {
@@ -13,29 +62,55 @@ pub struct AppState {
     pub teacher_ip: String,
     pub full_command: String,
     pub logs: Vec<String>,
-    pub rx: Receiver<UiMessage>,
+    pub theme_light: bool,
+    pub bg_opacity: f32,
+    pub font_path: Option<PathBuf>,
+    pub bg_path: Option<PathBuf>,
+    pub replace_installed: bool,
+    pub logs_open: bool,
 }
 
 impl AppState {
-    pub fn new(rx: Receiver<UiMessage>, initial_logs: Vec<String>) -> Self {
-        Self {
+    pub fn new(logs: Vec<String>, config: &Config) -> Self {
+        let mut state = Self {
             toast: None,
             confirm_autodesk_rename: false,
             teacher_ip: String::new(),
             full_command: String::new(),
-            logs: initial_logs,
-            rx,
-        }
+            logs,
+            theme_light: config.theme_light,
+            bg_opacity: config.bg_opacity.clamp(0.0, 1.0),
+            font_path: config.font_path.clone(),
+            bg_path: config.bg_path.clone(),
+            replace_installed: false,
+            logs_open: false,
+        };
+        state.trim_logs();
+        state
     }
 
     pub fn push_log(&mut self, line: String) {
         self.logs.push(line);
+        self.trim_logs();
+    }
+
+    pub fn clear_logs(&mut self) {
+        self.logs.clear();
+    }
+
+    pub fn toggle_logs(&mut self) {
+        self.logs_open = !self.logs_open;
+    }
+
+    pub fn set_replace_installed(&mut self, installed: bool) {
+        self.replace_installed = installed;
     }
 
     pub fn push_message(&mut self, message: UiMessage) {
         let text = match message {
             UiMessage::Toast(text) => text,
-            UiMessage::Error(error) => error.to_string(),
+            UiMessage::Error(text) => text,
+            _ => return,
         };
         self.push_log(text.clone());
         self.toast = Some(text);
@@ -48,22 +123,46 @@ impl AppState {
         }
     }
 
-    pub fn drain_messages(&mut self) {
-        while let Ok(message) = self.rx.try_recv() {
-            self.push_message(message);
+    fn trim_logs(&mut self) {
+        if self.logs.len() > MAX_LOG_LINES {
+            let excess = self.logs.len() - MAX_LOG_LINES;
+            self.logs.drain(0..excess);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use toolbox_core::ToolError;
+    use std::path::PathBuf;
 
-    use crate::state::{AppState, UiMessage};
+    use toolbox_core::Config;
+
+    use crate::state::{AppState, UiMessage, MAX_LOG_LINES};
 
     fn state() -> AppState {
-        let (_tx, rx) = std::sync::mpsc::channel();
-        AppState::new(rx, vec![])
+        AppState::new(vec![], &Config::default())
+    }
+
+    #[test]
+    fn state_starts_from_the_saved_config() {
+        let config = Config {
+            theme_light: false,
+            bg_opacity: 0.25,
+            font_path: Some(PathBuf::from(r"C:\fonts\test.ttf")),
+            bg_path: Some(PathBuf::from(r"C:\images\test.png")),
+            ..Default::default()
+        };
+        let state = AppState::new(vec![], &config);
+        assert!(!state.theme_light);
+        assert!((state.bg_opacity - 0.25).abs() < f32::EPSILON);
+        assert_eq!(
+            state.font_path.as_deref(),
+            Some(std::path::Path::new(r"C:\fonts\test.ttf"))
+        );
+        assert_eq!(
+            state.bg_path.as_deref(),
+            Some(std::path::Path::new(r"C:\images\test.png"))
+        );
     }
 
     #[test]
@@ -75,8 +174,7 @@ mod tests {
 
     #[test]
     fn messages_and_initial_lines_are_kept_in_log() {
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let mut state = AppState::new(rx, vec!["启动".into()]);
+        let mut state = AppState::new(vec!["启动".into()], &Config::default());
         state.push_message(UiMessage::Toast("保存完成".into()));
         state.push_log("提权请求".into());
         assert_eq!(state.logs, vec!["启动", "保存完成", "提权请求"]);
@@ -85,7 +183,7 @@ mod tests {
     #[test]
     fn error_message_shows_offending_text() {
         let mut state = state();
-        state.push_message(UiMessage::Error(ToolError::InvalidCommand("坏命令".into())));
+        state.push_message(UiMessage::Error("坏命令".into()));
         assert!(state.toast.as_deref().unwrap_or("").contains("坏命令"));
     }
 
@@ -96,5 +194,36 @@ mod tests {
         state.confirm_autodesk(true);
         assert!(state.confirm_autodesk_rename);
         assert_eq!(state.toast, None);
+    }
+
+    #[test]
+    fn logs_are_capped_at_the_limit() {
+        let mut state = state();
+        for index in 0..(MAX_LOG_LINES + 5) {
+            state.push_log(format!("line {index}"));
+        }
+        assert_eq!(state.logs.len(), MAX_LOG_LINES);
+        assert_eq!(state.logs.first().map(String::as_str), Some("line 5"));
+        assert_eq!(
+            state.logs.last().map(String::as_str),
+            Some(format!("line {}", MAX_LOG_LINES + 4).as_str())
+        );
+    }
+
+    #[test]
+    fn clear_logs_removes_every_line() {
+        let mut state = AppState::new(vec!["启动".into()], &Config::default());
+        state.clear_logs();
+        assert!(state.logs.is_empty());
+    }
+
+    #[test]
+    fn logs_start_closed_and_toggle() {
+        let mut state = state();
+        assert!(!state.logs_open);
+        state.toggle_logs();
+        assert!(state.logs_open);
+        state.toggle_logs();
+        assert!(!state.logs_open);
     }
 }

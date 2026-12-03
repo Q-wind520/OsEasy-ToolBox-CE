@@ -1,10 +1,5 @@
-use eframe::egui;
-use toolbox_core::{Ops, Platform};
-use toolbox_sys::dll::dll_functions;
-use toolbox_sys::WinPlatform;
-
-use crate::pages::report;
-use crate::state::AppState;
+use crate::state::{AppState, UiMessage};
+use iced::Element;
 
 pub fn dll_button_labels() -> [&'static str; 5] {
     [
@@ -16,16 +11,24 @@ pub fn dll_button_labels() -> [&'static str; 5] {
     ]
 }
 
-pub fn ui(ui: &mut egui::Ui, state: &mut AppState, ops: &Ops<WinPlatform>) {
-    ui.heading("DLL工具");
-    ui.separator();
-    ui.label("仅允许以下固定调用，不接受自定义签名。");
-    for (label, spec) in dll_button_labels().into_iter().zip(dll_functions()) {
-        if ui.button(label).clicked() {
-            let path = ops.config.student_path.join(spec.relative_path);
-            report(state, ops.platform.call_dll(&path, spec.func).map(|_| ()));
-        }
-    }
+pub fn view(_state: &AppState) -> Element<'_, UiMessage> {
+    let buttons: Vec<Element<'_, UiMessage>> = dll_button_labels()
+        .into_iter()
+        .enumerate()
+        .map(|(index, label)| {
+            iced::widget::button(label)
+                .on_press(UiMessage::CallDll(index))
+                .into()
+        })
+        .collect();
+
+    iced::widget::column![
+        iced::widget::text("DLL工具").size(20),
+        iced::widget::text("仅允许以下固定调用，不接受自定义签名。"),
+        iced::widget::Column::with_children(buttons).spacing(8),
+    ]
+    .spacing(8)
+    .into()
 }
 
 #[cfg(test)]

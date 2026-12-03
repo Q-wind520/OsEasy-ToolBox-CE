@@ -4,8 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-iced = "=0.13"
+iced = { version = "=0.13", features = ["image"] }
 rfd = "=0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+ttf-parser = "0.21"
 toolbox-core = { path = "../toolbox-core" }
 toolbox-sys = { path = "../toolbox-sys" }

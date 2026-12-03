@@ -18,6 +18,17 @@ pub fn script_names() -> [&'static str; 6] {
     ]
 }
 
+pub fn script_file_name(kind: ScriptKind) -> &'static str {
+    match kind {
+        ScriptKind::K => "k.bat",
+        ScriptKind::Kv2 => "kv2.bat",
+        ScriptKind::D => "d.bat",
+        ScriptKind::Net => "net.bat",
+        ScriptKind::Usb => "usb.bat",
+        ScriptKind::Temp => "temp.bat",
+    }
+}
+
 pub fn script_content(
     kind: ScriptKind,
     student_path: &Path,
@@ -95,7 +106,7 @@ pub fn script_content(
 mod tests {
     use std::path::Path;
 
-    use crate::scripts::{script_content, script_names, ScriptKind};
+    use crate::scripts::{script_content, script_file_name, script_names, ScriptKind};
 
     const STUDENT_PATH: &str = r"C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\";
 
@@ -105,6 +116,21 @@ mod tests {
             script_names(),
             ["k.bat", "d.bat", "temp.bat", "kv2.bat", "net.bat", "usb.bat"]
         );
+    }
+
+    #[test]
+    fn script_file_name_matches_every_known_script() {
+        let names = [
+            script_file_name(ScriptKind::K),
+            script_file_name(ScriptKind::Kv2),
+            script_file_name(ScriptKind::D),
+            script_file_name(ScriptKind::Net),
+            script_file_name(ScriptKind::Usb),
+            script_file_name(ScriptKind::Temp),
+        ];
+        for name in names {
+            assert!(script_names().contains(&name), "{name}");
+        }
     }
 
     #[test]
