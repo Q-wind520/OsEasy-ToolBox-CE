@@ -133,6 +133,26 @@ impl eframe::App for ToolboxApp {
             }
         });
         ui.separator();
+        if let Some(toast) = self.state.toast.clone() {
+            let fill = if self.ops.config.theme_light {
+                egui::Color32::from_gray(235)
+            } else {
+                egui::Color32::from_gray(55)
+            };
+            egui::Frame::new()
+                .fill(fill)
+                .inner_margin(egui::Margin::symmetric(8, 4))
+                .corner_radius(4)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(&toast);
+                        if ui.button("×").clicked() {
+                            self.state.toast = None;
+                        }
+                    });
+                });
+            ui.separator();
+        }
         match self.selected {
             0 => crate::pages::process::ui(ui, &mut self.state, &self.ops),
             1 => crate::pages::other::ui(ui, &mut self.state, &self.ops),
@@ -179,14 +199,6 @@ impl eframe::App for ToolboxApp {
         }
         if confirmed {
             self.rename_autodesk();
-        }
-        if let Some(toast) = self.state.toast.clone() {
-            egui::Window::new("提示").show(&ctx, |ui| {
-                ui.label(toast);
-                if ui.button("关闭").clicked() {
-                    self.state.toast = None;
-                }
-            });
         }
     }
 }
