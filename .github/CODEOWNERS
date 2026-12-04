@@ -1,0 +1,9 @@
+# 危险面改动需要维护者批准；其余改动在 CI 通过后由 AutoPR 自动合并。
+/.github/            @Q-wind520
+/scripts/            @Q-wind520
+/crates/toolbox-sys/ @Q-wind520
+**/Cargo.toml        @Q-wind520
+/Cargo.lock          @Q-wind520
+/.cargo/             @Q-wind520
+/rust-toolchain*     @Q-wind520
+**/build.rs          @Q-wind520

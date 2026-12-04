@@ -2,21 +2,13 @@
 
 ---
 
-[![GitHub release (latest by date including pre-releases)](https://img.shields.io/github/v/release/ZiHaoSaMa66/OsEasy-ToolBox?label=%E6%9C%80%E6%96%B0%E7%89%88&style=for-the-badge&include_prereleases&color=pink)](https://github.com/ZiHaoSaMa66/OsEasy-ToolBox/releases)
-[![GitHub release](https://img.shields.io/github/release/ZiHaoSaMa66/OsEasy-ToolBox.svg?color=green&style=for-the-badge&label=%E7%A8%B3%E5%AE%9A%E7%89%88)](https://github.com/ZiHaoSaMa66/OsEasy-ToolBox/releases/latest)
-![GitHub all releases download](https://img.shields.io/github/downloads/ZiHaoSaMa66/OsEasy-ToolBox/total?style=for-the-badge&label=%E6%80%BB%E4%B8%8B%E8%BD%BD%E9%87%8F&color=orange)
-![GitHub Repo stars](https://img.shields.io/github/stars/ZiHaoSaMa66/OsEasy-ToolBox?style=for-the-badge&label=&color=yellow)
-
 > [!IMPORTANT]
 > **工具箱需要以管理员权限运行！**  
-> 适用于 `V10.8.2.4411` 桌面云环境的噢易学生端。  
-> 如果系统为 **Windows 7**，请使用[轻量版工具箱（已暂时停更）](https://github.com/ZiHaoSaMa66/OsEasy-ToolBox-Lite)。
+> 上游项目：[OS-Easy-ToolBox](https://github.com/ZiHaoSaMa66/OsEasy-ToolBox)
 
 ## 为什么重写成 Rust
 
-这不是为了追赶潮流，也不是为了故意抬高开发门槛。
-
-原来的 Python 版本能用，但工具要长期活下去，光"能用"不够。它要能被安全地修改、被别人接手、被自动合并的改动反复打磨，而不能因为一次手滑或一段拼错的字符串就悄悄破坏系统。Rust 的选择只为一件事：**让这个工具可以被安全地维护**。
+这不是为了追赶潮流，也不是为了故意抬高开发门槛。Rust 的选择只为一件事：**让这个工具可以被安全地维护**。
 
 具体说就是：内存与类型安全由编译器兜底；所有不可避免的 Win32 / DLL 调用都被收进 `toolbox-sys` 这一个可审计的 crate，其余代码禁止 `unsafe`；字符串拼命令改成结构化调用；连"`unsafe` 有没有跑到边界之外"都有脚本检查。这样无论是人还是 AI 提交改动，都能更快地看出它会不会伤到使用者。
 
@@ -124,5 +116,3 @@
 如果你喜欢这个工具箱，可以点个 ⭐Star⭐，感谢鼓励和支持 💖。
 
 有问题、发现 Bug、提供建议可以提 issue；有兴趣也欢迎开 PR —— 这里的改动门槛是为安全服务的，不是为把人挡在门外。
-
-愿我们的电脑课都不再无聊~🥳
