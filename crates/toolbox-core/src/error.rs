@@ -9,6 +9,10 @@ pub enum ToolError {
     InvalidIp(String),
     StudentPathNotFound,
     UnknownVersion,
+    ServiceRunning(&'static str),
+    Timeout(&'static str),
+    FileMissing(String),
+    AlreadyReplaced,
     Cancelled,
 }
 
@@ -24,6 +28,12 @@ impl fmt::Display for ToolError {
             Self::InvalidIp(s) => write!(f, "IP 地址无效: {s}"),
             Self::StudentPathNotFound => write!(f, "未找到学生端路径"),
             Self::UnknownVersion => write!(f, "未知学生端版本"),
+            Self::ServiceRunning(name) => {
+                write!(f, "服务 {name} 仍在运行或正在切换，请先停止并等待完成")
+            }
+            Self::Timeout(op) => write!(f, "等待超时：{op}"),
+            Self::FileMissing(path) => write!(f, "文件不存在：{path}"),
+            Self::AlreadyReplaced => write!(f, "ScreenRender 已经替换过，请先还原"),
             Self::Cancelled => write!(f, "操作已取消"),
         }
     }

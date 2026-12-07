@@ -36,6 +36,15 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub student_client_ver: Option<u16>,
+    /// Persisted guard process ids so a reopened UI can still stop the loops.
+    #[serde(default, rename = "daemonPid", skip_serializing_if = "Option::is_none")]
+    pub daemon_pid: Option<u32>,
+    #[serde(
+        default,
+        rename = "netGuardPid",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub net_guard_pid: Option<u32>,
 }
 
 impl Default for Config {
@@ -50,6 +59,8 @@ impl Default for Config {
             student_exe_name: "Student.exe".into(),
             student_path_modified: false,
             student_client_ver: None,
+            daemon_pid: None,
+            net_guard_pid: None,
         }
     }
 }
@@ -83,14 +94,37 @@ impl Config {
             student_path_modified: pick_bool(&map, "studentPath_have_been_modified")
                 .unwrap_or(false),
             student_client_ver: pick_u16(&map, "studentClientVer"),
+            daemon_pid: pick_u32(&map, "daemonPid"),
+            net_guard_pid: pick_u32(&map, "netGuardPid"),
         })
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
+
         let text = serde_json::to_string_pretty(self)?;
-        std::fs::write(path, text)?;
+        // Write next to the target, flush to disk, then rename: a crash
+        // mid-write leaves the old file intact and a power loss cannot expose
+        // a renamed but empty file.
+        let temp = path.with_extension("json.tmp");
+        {
+            let mut file = std::fs::File::create(&temp)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+        }
+        std::fs::rename(&temp, path)?;
         Ok(())
     }
+}
+
+/// Moves a config that failed to parse aside before the app writes defaults,
+/// so the user's only copy is never overwritten.
+pub fn quarantine_config(path: &Path) -> Option<std::path::PathBuf> {
+    if !path.exists() {
+        return None;
+    }
+    let backup = path.with_extension("json.bad");
+    std::fs::rename(path, &backup).ok().map(|_| backup)
 }
 
 pub fn default_config_path() -> &'static Path {
@@ -121,6 +155,8 @@ fn pick_string(map: &Map<String, Value>, keys: &[&str]) -> Option<String> {
 fn pick_bool(map: &Map<String, Value>, key: &str) -> Option<bool> {
     match map.get(key) {
         Some(Value::Bool(b)) => Some(*b),
+        // The old Python tool wrote some flags as 0/1 integers.
+        Some(Value::Number(n)) => n.as_i64().map(|v| v != 0),
         Some(Value::String(s)) => s.parse().ok(),
         _ => None,
     }
@@ -145,6 +181,14 @@ fn pick_f32(map: &Map<String, Value>, key: &str) -> Option<f32> {
 fn pick_u16(map: &Map<String, Value>, key: &str) -> Option<u16> {
     match map.get(key) {
         Some(Value::Number(n)) => n.as_u64().and_then(|v| u16::try_from(v).ok()),
+        Some(Value::String(s)) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+fn pick_u32(map: &Map<String, Value>, key: &str) -> Option<u32> {
+    match map.get(key) {
+        Some(Value::Number(n)) => n.as_u64().and_then(|v| u32::try_from(v).ok()),
         Some(Value::String(s)) => s.parse().ok(),
         _ => None,
     }
@@ -216,5 +260,76 @@ mod tests {
             cfg.student_path,
             PathBuf::from(r"C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\")
         );
+    }
+
+    #[test]
+    fn legacy_integer_booleans_are_accepted() {
+        let raw = r#"{"themeLight":0,"studentPath_have_been_modified":1}"#;
+        let cfg = match Config::from_legacy_json(raw) {
+            Ok(v) => v,
+            Err(e) => panic!("migration failed: {e}"),
+        };
+        assert!(!cfg.theme_light);
+        assert!(cfg.student_path_modified);
+    }
+
+    #[test]
+    fn save_leaves_no_temporary_file_behind() {
+        let path = std::env::temp_dir().join("os-easy-toolbox-atomic-config.json");
+        let _ = std::fs::remove_file(&path);
+        match Config::default().save(&path) {
+            Ok(()) => {}
+            Err(e) => panic!("save failed: {e}"),
+        }
+        assert!(path.exists());
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn leftover_temp_file_does_not_replace_the_saved_config() {
+        let path = std::env::temp_dir().join("os-easy-toolbox-tmp-config.json");
+        let temp = path.with_extension("json.tmp");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&temp);
+
+        let config = Config {
+            theme_light: false,
+            ..Default::default()
+        };
+        match config.save(&path) {
+            Ok(()) => {}
+            Err(e) => panic!("save failed: {e}"),
+        }
+        match std::fs::write(&temp, "{ interrupted") {
+            Ok(()) => {}
+            Err(e) => panic!("temp write failed: {e}"),
+        }
+
+        let loaded = match Config::load(&path) {
+            Ok(v) => v,
+            Err(e) => panic!("load failed: {e}"),
+        };
+        assert!(!loaded.theme_light);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&temp);
+    }
+
+    #[test]
+    fn unreadable_config_is_moved_aside_before_defaults_are_saved() {
+        let path = std::env::temp_dir().join("os-easy-toolbox-bad-config.json");
+        let backup = path.with_extension("json.bad");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&backup);
+        match std::fs::write(&path, "{ not json") {
+            Ok(()) => {}
+            Err(e) => panic!("fixture write failed: {e}"),
+        }
+
+        let moved = crate::config::quarantine_config(&path);
+        assert_eq!(moved.as_deref(), Some(backup.as_path()));
+        assert!(!path.exists());
+        assert!(backup.exists());
+        let _ = std::fs::remove_file(&backup);
     }
 }

@@ -17,6 +17,7 @@ use std::path::Path;
 
 use toolbox_core::{DllFunc, DllResult, Platform, Result, ServiceStatus};
 
+#[derive(Debug, Clone, Copy, Default)]
 pub struct WinPlatform;
 
 impl Platform for WinPlatform {
@@ -44,6 +45,9 @@ impl Platform for WinPlatform {
     fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()> {
         registry::write_registry_string(key, value_name, value)
     }
+    fn delete_registry_tree(&self, key: &str) -> Result<()> {
+        registry::delete_registry_tree(key)
+    }
     fn register_hotkey(&self, id: u32, mods: u32, vk: u32) -> Result<()> {
         hotkey::register_hotkey(id, mods, vk)
     }
@@ -55,6 +59,10 @@ impl Platform for WinPlatform {
         Ok(())
     }
     fn copy(&self, from: &Path, to: &Path) -> Result<()> {
+        // C:\Backups\x86\ must exist before copying the nested sniffer.
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         std::fs::copy(from, to)?;
         Ok(())
     }
@@ -65,8 +73,14 @@ impl Platform for WinPlatform {
             Err(e) => Err(e.into()),
         }
     }
-    fn run_script(&self, path: &Path) -> Result<()> {
-        command::run_script(path)
+    fn spawn_script(&self, path: &Path) -> Result<u32> {
+        command::spawn_script(path)
+    }
+    fn terminate_process_id(&self, pid: u32) -> Result<()> {
+        process::terminate_process_id(pid)
+    }
+    fn is_script_host(&self, pid: u32) -> bool {
+        process::is_script_host(pid)
     }
     fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult> {
         dll::call_dll(dll_path, func)

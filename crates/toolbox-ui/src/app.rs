@@ -48,6 +48,11 @@ impl ToolboxApp {
         };
         app.sync_background();
         app.refresh_replace_status();
+        if app.ops.validate_guard_pids() {
+            app.state.daemon_pid = app.ops.config.daemon_pid;
+            app.state.net_guard_pid = app.ops.config.net_guard_pid;
+            app.save_config();
+        }
         app
     }
 
@@ -114,6 +119,14 @@ impl ToolboxApp {
                 false
             }
         }
+    }
+
+    /// Mirrors the in-memory guard pids into the config so a reopened UI can
+    /// still stop loops started by the previous session.
+    fn persist_guard_pids(&mut self) {
+        self.ops.config.daemon_pid = self.state.daemon_pid;
+        self.ops.config.net_guard_pid = self.state.net_guard_pid;
+        self.save_config();
     }
 
     fn save_command(&mut self, command: &str, success: &str) {
@@ -232,14 +245,28 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             ))),
             Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
         },
-        UiMessage::ToggleService => match app.ops.toggle_service() {
+        UiMessage::ToggleService => {
+            let platform = app.ops.platform;
+            let config = app.ops.config.clone();
+            app.state
+                .push_message(UiMessage::Toast("正在切换根服务…".into()));
+            return Task::perform(
+                async move {
+                    Ops { platform, config }
+                        .toggle_service()
+                        .map_err(|error| error.to_string())
+                },
+                UiMessage::ServiceToggled,
+            );
+        }
+        UiMessage::ServiceToggled(result) => match result {
             Ok(ServiceStatus::Running) => app
                 .state
                 .push_message(UiMessage::Toast("根服务已启动".into())),
             Ok(_) => app
                 .state
                 .push_message(UiMessage::Toast("根服务已停止".into())),
-            Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            Err(error) => app.state.push_message(UiMessage::Error(error)),
         },
         UiMessage::SuspendStudent => {
             let outcome = app.ops.suspend_student();
@@ -263,16 +290,34 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             let outcome = app.ops.register_sticky_key(ScriptKind::K);
             app.report(outcome, "粘滞键替换已注册");
         }
+        UiMessage::UnregisterStickyKey => {
+            let outcome = app.ops.unregister_sticky_key();
+            app.report(outcome, "粘滞键替换已取消");
+        }
         UiMessage::Screenshot => {
             let target = Path::new(SCRIPT_DIR).join("screenshot.bmp");
             let outcome = app.ops.platform.screenshot(&target);
             app.report(outcome, "截图已保存");
         }
-        UiMessage::RunDaemon => {
-            let target = Path::new(SCRIPT_DIR).join("k.bat");
-            let outcome = app.ops.platform.run_script(&target);
-            app.report(outcome, "守护进程已启动");
-        }
+        UiMessage::RunDaemon => match app.state.daemon_pid {
+            Some(pid) => {
+                let outcome = app.ops.stop_job(pid);
+                if outcome.is_ok() {
+                    app.state.daemon_pid = None;
+                    app.persist_guard_pids();
+                }
+                app.report(outcome, "守护进程已停止");
+            }
+            None => match app.ops.start_killer(ScriptKind::K) {
+                Ok(pid) => {
+                    app.state.daemon_pid = Some(pid);
+                    app.persist_guard_pids();
+                    app.state
+                        .push_message(UiMessage::Toast("守护进程已启动".into()));
+                }
+                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            },
+        },
         UiMessage::DeleteScripts => {
             for name in toolbox_core::script_names() {
                 let _ = app
@@ -284,20 +329,53 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 .push_message(UiMessage::Toast("已尝试删除脚本文件".into()));
         }
         UiMessage::DeleteDriver => {
-            let outcome = app.ops.write_and_run_script(ScriptKind::D);
-            app.report(outcome, "删除驱动脚本已执行");
+            let outcome = app.ops.delete_driver().map(|_| ());
+            app.report(outcome, "删除驱动脚本已在后台执行");
         }
-        UiMessage::StopNetworkService => {
-            let outcome = app.ops.write_and_run_script(ScriptKind::Net);
-            app.report(outcome, "网络管控脚本已执行");
-        }
+        UiMessage::StopNetworkService => match app.state.net_guard_pid {
+            Some(pid) => {
+                let outcome = app.ops.stop_job(pid);
+                if outcome.is_ok() {
+                    app.state.net_guard_pid = None;
+                    app.persist_guard_pids();
+                }
+                app.report(outcome, "网络管控守护已停止");
+            }
+            None => {
+                let platform = app.ops.platform;
+                let config = app.ops.config.clone();
+                app.state
+                    .push_message(UiMessage::Toast("正在停止网络管控…".into()));
+                return Task::perform(
+                    async move {
+                        Ops { platform, config }
+                            .stop_network_control()
+                            .map_err(|error| error.to_string())
+                    },
+                    UiMessage::NetworkGuardStarted,
+                );
+            }
+        },
+        UiMessage::NetworkGuardStarted(result) => match result {
+            Ok(pid) => {
+                app.state.net_guard_pid = Some(pid);
+                app.persist_guard_pids();
+                app.state
+                    .push_message(UiMessage::Toast("网络管控已停止，后台守护已启动".into()));
+            }
+            Err(error) => app.state.push_message(UiMessage::Error(error)),
+        },
         UiMessage::StopUsbService => {
-            let outcome = app.ops.write_and_run_script(ScriptKind::Usb);
-            app.report(outcome, "USB 管控脚本已执行");
+            let outcome = app.ops.stop_usb_control().map(|_| ());
+            app.report(outcome, "USB 管控脚本已在后台执行");
         }
         UiMessage::RestoreBackups => {
-            let outcome = app.ops.restore_screenrender();
-            app.report(outcome, "已恢复原始 ScreenRender");
+            match app.ops.restore_backups() {
+                Ok(count) => app.state.push_message(UiMessage::Toast(format!(
+                    "已恢复 {count} 个备份文件与原始 ScreenRender"
+                ))),
+                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            }
             app.refresh_replace_status();
         }
         UiMessage::RegisterV2Key => {
@@ -310,9 +388,9 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 app.report(outcome, "ScreenRender 已替换为拦截程序");
                 app.refresh_replace_status();
             }
-            None => app
-                .state
-                .push_message(UiMessage::Toast("未找到 ScreenRender_Helper.exe".into())),
+            None => app.state.push_message(UiMessage::Error(
+                "无法定位当前程序目录下的 ScreenRender_Helper.exe".into(),
+            )),
         },
         UiMessage::RestoreScreenRender => {
             let outcome = app.ops.restore_screenrender();

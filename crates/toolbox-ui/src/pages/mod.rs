@@ -12,6 +12,7 @@ pub fn service_label(status: ServiceStatus) -> &'static str {
     match status {
         ServiceStatus::Running => "正在运行",
         ServiceStatus::Stopped => "未运行",
+        ServiceStatus::Pending => "正在切换",
         ServiceStatus::NotFound => "未知",
     }
 }
@@ -34,6 +35,7 @@ mod tests {
     fn service_status_has_expected_labels() {
         assert_eq!(service_label(ServiceStatus::Running), "正在运行");
         assert_eq!(service_label(ServiceStatus::Stopped), "未运行");
+        assert_eq!(service_label(ServiceStatus::Pending), "正在切换");
         assert_eq!(service_label(ServiceStatus::NotFound), "未知");
     }
 

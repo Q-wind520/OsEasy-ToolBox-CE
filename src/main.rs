@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use toolbox_core::{default_config_path, intercept, Config, Ops, Platform, SCRIPT_DIR};
+use toolbox_core::{
+    default_config_path, intercept, quarantine_config, Config, Ops, Platform, SCRIPT_DIR,
+};
 use toolbox_sys::WinPlatform;
 
 fn write_log(logs: &[String]) {
@@ -49,6 +51,9 @@ fn main() {
         Ok(value) => value,
         Err(error) => {
             logs.push(format!("读取配置失败：{error}"));
+            if let Some(backup) = quarantine_config(default_config_path()) {
+                logs.push(format!("已保留损坏的配置为 {}", backup.display()));
+            }
             Config::default()
         }
     };
