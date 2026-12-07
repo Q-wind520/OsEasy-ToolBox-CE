@@ -325,8 +325,12 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             app.report(outcome, "USB 管控脚本已在后台执行");
         }
         UiMessage::RestoreBackups => {
-            let outcome = app.ops.restore_screenrender();
-            app.report(outcome, "已恢复原始 ScreenRender");
+            match app.ops.restore_backups() {
+                Ok(count) => app.state.push_message(UiMessage::Toast(format!(
+                    "已恢复 {count} 个备份文件与原始 ScreenRender"
+                ))),
+                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            }
             app.refresh_replace_status();
         }
         UiMessage::RegisterV2Key => {

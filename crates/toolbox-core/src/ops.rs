@@ -80,10 +80,55 @@ impl<P: Platform> Ops<P> {
         self.platform.spawn_script(&path)
     }
 
-    /// Writes and starts the driver deletion script.
+    /// Writes and starts the driver deletion script, after backing up the
+    /// installed student files so [`Ops::restore_backups`] can undo it.
     pub fn delete_driver(&self) -> Result<u32> {
+        self.backup_student_files()?;
         let path = self.write_script(ScriptKind::D, true, false)?;
         self.platform.spawn_script(&path)
+    }
+
+    /// Copies every installed student file listed by
+    /// [`crate::student_backup_files`] to [`crate::BACKUP_DIR`].
+    pub fn backup_student_files(&self) -> Result<usize> {
+        let mut copied = 0;
+        for relative in crate::student_backup_files() {
+            let source = self.config.student_path.join(relative);
+            if !self.platform.file_exists(&source) {
+                continue;
+            }
+            let target = Path::new(crate::BACKUP_DIR).join(relative);
+            self.platform.copy(&source, &target)?;
+            copied += 1;
+        }
+        Ok(copied)
+    }
+
+    /// Copies every backup under [`crate::BACKUP_DIR`] back into the student
+    /// directory, overwriting the files the deletion script removed.
+    pub fn restore_student_files(&self) -> Result<usize> {
+        let mut copied = 0;
+        for relative in crate::student_backup_files() {
+            let source = Path::new(crate::BACKUP_DIR).join(relative);
+            if !self.platform.file_exists(&source) {
+                continue;
+            }
+            let target = self.config.student_path.join(relative);
+            self.platform.copy(&source, &target)?;
+            copied += 1;
+        }
+        Ok(copied)
+    }
+
+    /// Restores the student files and, when a ScreenRender backup exists, the
+    /// original ScreenRender as well.
+    pub fn restore_backups(&self) -> Result<usize> {
+        let restored = self.restore_student_files()?;
+        let screenrender_backup = self.config.student_path.join("ScreenRender_Y.exe");
+        if self.platform.file_exists(&screenrender_backup) {
+            self.restore_screenrender()?;
+        }
+        Ok(restored)
     }
 
     pub fn suspend_student(&self) -> Result<()> {
@@ -213,6 +258,8 @@ mod tests {
         helper_exists: bool,
         backup_exists: bool,
         original_exists: bool,
+        existing_student: Vec<String>,
+        existing_backups: Vec<String>,
         fail_rename_on: RefCell<Option<String>>,
     }
 
@@ -323,10 +370,23 @@ mod tests {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             match name.as_str() {
-                "ScreenRender_Helper.exe" => self.helper_exists,
-                "ScreenRender_Y.exe" => self.backup_exists,
-                "ScreenRender.exe" => self.original_exists,
-                _ => false,
+                "ScreenRender_Helper.exe" => return self.helper_exists,
+                "ScreenRender_Y.exe" => return self.backup_exists,
+                "ScreenRender.exe" => return self.original_exists,
+                _ => {}
+            }
+            if let Ok(relative) = path.strip_prefix(crate::BACKUP_DIR) {
+                return self
+                    .existing_backups
+                    .iter()
+                    .any(|p| relative == Path::new(p));
+            }
+            match path.strip_prefix(crate::DEFAULT_STUDENT_PATH) {
+                Ok(relative) => self
+                    .existing_student
+                    .iter()
+                    .any(|p| relative == Path::new(p)),
+                Err(_) => false,
             }
         }
         fn write_file(&self, path: &Path, content: &str) -> Result<()> {
@@ -474,6 +534,91 @@ mod tests {
         assert!(
             calls.iter().any(|call| call.ends_with("d.bat")),
             "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn delete_driver_backs_up_before_running_the_script() {
+        let platform = MockPlatform {
+            existing_student: vec!["OeNetLimit.sys".into()],
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        match ops.delete_driver() {
+            Ok(_) => {}
+            Err(error) => panic!("delete_driver failed: {error}"),
+        }
+        let calls = ops.platform.calls();
+        let copy = position_starting_with(&calls, "copy:");
+        let spawn = position_starting_with(&calls, "spawn:");
+        assert!(copy < spawn, "{calls:?}");
+        assert!(calls[copy].contains("OeNetLimit.sys"), "{calls:?}");
+    }
+
+    #[test]
+    fn backup_skips_files_that_are_not_installed() {
+        let platform = MockPlatform {
+            existing_student: vec!["OeNetLimit.sys".into()],
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let count = match ops.backup_student_files() {
+            Ok(count) => count,
+            Err(error) => panic!("backup failed: {error}"),
+        };
+        assert_eq!(count, 1);
+        let copies: Vec<_> = ops
+            .platform
+            .calls()
+            .into_iter()
+            .filter(|call| call.starts_with("copy:"))
+            .collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(copies[0].contains(crate::BACKUP_DIR), "{copies:?}");
+    }
+
+    #[test]
+    fn restore_backups_copies_every_existing_backup() {
+        let platform = MockPlatform {
+            backup_exists: true,
+            existing_backups: crate::student_backup_files()
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect(),
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let count = match ops.restore_backups() {
+            Ok(count) => count,
+            Err(error) => panic!("restore failed: {error}"),
+        };
+        assert_eq!(count, 8);
+        let calls = ops.platform.calls();
+        let copies: Vec<_> = calls
+            .iter()
+            .filter(|call| call.starts_with(&format!("copy:{}", crate::BACKUP_DIR)))
+            .collect();
+        assert_eq!(copies.len(), 8, "{calls:?}");
+    }
+
+    #[test]
+    fn restore_backups_without_screenrender_backup_still_restores_files() {
+        let platform = MockPlatform {
+            existing_backups: vec!["OeNetLimit.sys".into()],
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let count = match ops.restore_backups() {
+            Ok(count) => count,
+            Err(error) => panic!("restore failed: {error}"),
+        };
+        assert_eq!(count, 1);
+        assert!(
+            !ops.platform
+                .calls()
+                .iter()
+                .any(|call| call.starts_with("rename:")),
+            "ScreenRender was restored without a backup"
         );
     }
 

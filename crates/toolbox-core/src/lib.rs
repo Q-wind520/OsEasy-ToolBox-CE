@@ -14,6 +14,25 @@ pub mod student;
 pub const STICKY_KEY_SUBKEY: &str =
     r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe";
 
+/// Directory the old Python tool used for its backups; kept so an existing
+/// installation can still restore files backed up before this rewrite.
+pub const BACKUP_DIR: &str = r"C:\Backups";
+
+/// Student files the deletion script removes. Backed up before the script runs
+/// and restored by [`Ops::restore_backups`].
+pub fn student_backup_files() -> [&'static str; 8] {
+    [
+        "OeNetLimitSetup.exe",
+        "OeNetLimit.sys",
+        "OeNetLimit.inf",
+        "oenetlimitx64.cat",
+        "LockKeyboard.dll",
+        "LoadDriver.exe",
+        "BlackSlient.exe",
+        "x86\\LISSNetInfoSniffer.exe",
+    ]
+}
+
 pub use broadcast::{intercept, parse_log_file, BroadcastCommand, TEMPLATE};
 pub use config::{default_config_path, Config, DEFAULT_STUDENT_PATH};
 pub use error::{Result, ToolError};

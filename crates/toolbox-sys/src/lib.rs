@@ -58,6 +58,10 @@ impl Platform for WinPlatform {
         Ok(())
     }
     fn copy(&self, from: &Path, to: &Path) -> Result<()> {
+        // C:\Backups\x86\ must exist before copying the nested sniffer.
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         std::fs::copy(from, to)?;
         Ok(())
     }
