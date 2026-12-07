@@ -95,8 +95,11 @@ impl<P: Platform> Ops<P> {
     }
 
     pub fn replace_screenrender(&self, helper_source: &Path) -> Result<()> {
-        if self.platform.service_status("MMPC")? != ServiceStatus::Stopped {
-            return Err(ToolError::Cancelled);
+        match self.platform.service_status("MMPC")? {
+            ServiceStatus::Running | ServiceStatus::Pending => {
+                return Err(ToolError::ServiceRunning("MMPC"))
+            }
+            ServiceStatus::Stopped | ServiceStatus::NotFound => {}
         }
         if !self.platform.file_exists(helper_source) {
             return Err(ToolError::Cancelled);
@@ -112,6 +115,12 @@ impl<P: Platform> Ops<P> {
     }
 
     pub fn restore_screenrender(&self) -> Result<()> {
+        match self.platform.service_status("MMPC")? {
+            ServiceStatus::Running | ServiceStatus::Pending => {
+                return Err(ToolError::ServiceRunning("MMPC"))
+            }
+            ServiceStatus::Stopped | ServiceStatus::NotFound => {}
+        }
         let student = &self.config.student_path;
         let backup = student.join("ScreenRender_Y.exe");
         if !self.platform.file_exists(&backup) {

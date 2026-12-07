@@ -7,6 +7,8 @@ pub enum ServiceStatus {
     Running,
     #[default]
     Stopped,
+    /// A start/stop/pause transition is in progress. Files may still be locked.
+    Pending,
     NotFound,
 }
 
