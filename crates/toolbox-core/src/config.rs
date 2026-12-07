@@ -88,7 +88,11 @@ impl Config {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         let text = serde_json::to_string_pretty(self)?;
-        std::fs::write(path, text)?;
+        // Write next to the target and rename, so a crash mid-write cannot
+        // leave a truncated config behind.
+        let temp = path.with_extension("json.tmp");
+        std::fs::write(&temp, text)?;
+        std::fs::rename(&temp, path)?;
         Ok(())
     }
 }
@@ -121,6 +125,8 @@ fn pick_string(map: &Map<String, Value>, keys: &[&str]) -> Option<String> {
 fn pick_bool(map: &Map<String, Value>, key: &str) -> Option<bool> {
     match map.get(key) {
         Some(Value::Bool(b)) => Some(*b),
+        // The old Python tool wrote some flags as 0/1 integers.
+        Some(Value::Number(n)) => n.as_i64().map(|v| v != 0),
         Some(Value::String(s)) => s.parse().ok(),
         _ => None,
     }
@@ -216,5 +222,29 @@ mod tests {
             cfg.student_path,
             PathBuf::from(r"C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\")
         );
+    }
+
+    #[test]
+    fn legacy_integer_booleans_are_accepted() {
+        let raw = r#"{"themeLight":0,"studentPath_have_been_modified":1}"#;
+        let cfg = match Config::from_legacy_json(raw) {
+            Ok(v) => v,
+            Err(e) => panic!("migration failed: {e}"),
+        };
+        assert!(!cfg.theme_light);
+        assert!(cfg.student_path_modified);
+    }
+
+    #[test]
+    fn save_leaves_no_temporary_file_behind() {
+        let path = std::env::temp_dir().join("os-easy-toolbox-atomic-config.json");
+        let _ = std::fs::remove_file(&path);
+        match Config::default().save(&path) {
+            Ok(()) => {}
+            Err(e) => panic!("save failed: {e}"),
+        }
+        assert!(path.exists());
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_file(&path);
     }
 }
