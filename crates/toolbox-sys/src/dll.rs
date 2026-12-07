@@ -1,3 +1,4 @@
+use std::ffi::CString;
 use std::path::Path;
 
 use toolbox_core::{DllFunc, DllResult, Result, ToolError};
@@ -45,13 +46,22 @@ pub fn dll_functions() -> [DllSpec; 5] {
 type NoArgFn = unsafe extern "system" fn() -> i32;
 type OutArgFn = unsafe extern "system" fn(*mut u32) -> i32;
 
+/// `GetProcAddress` needs a C string. A Rust `&str` is not NUL-terminated, so
+/// reading it directly can run past the end of the literal and never match an
+/// export.
+pub(crate) fn symbol_cstring(symbol: &str) -> std::result::Result<CString, ToolError> {
+    CString::new(symbol)
+        .map_err(|_| ToolError::InvalidCommand(format!("DLL 符号包含 NUL：{symbol}")))
+}
+
 pub fn call_dll(dll_path: &Path, func: DllFunc) -> Result<DllResult> {
     let spec = dll_functions()
         .into_iter()
         .find(|s| s.func == func)
         .ok_or_else(|| ToolError::InvalidCommand("未知 DLL 函数".into()))?;
     let module_path = HSTRING::from(dll_path.to_string_lossy().as_ref());
-    let symbol = PCSTR::from_raw(spec.symbol.as_ptr());
+    let symbol_name = symbol_cstring(spec.symbol)?;
+    let symbol = PCSTR::from_raw(symbol_name.as_ptr() as *const u8);
 
     unsafe {
         // SAFETY: DLL 路径来自配置，加载失败立即返回；句柄在离开作用域前释放。
@@ -110,7 +120,7 @@ pub fn call_dll(dll_path: &Path, func: DllFunc) -> Result<DllResult> {
 mod tests {
     use toolbox_core::DllFunc;
 
-    use crate::dll::{dll_functions, DllSpec};
+    use crate::dll::{dll_functions, symbol_cstring, DllSpec};
 
     #[test]
     fn dll_function_table_has_exactly_five_fixed_calls() {
@@ -144,6 +154,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn every_dll_symbol_is_nul_terminated() {
+        for spec in dll_functions() {
+            let cstring = match symbol_cstring(spec.symbol) {
+                Ok(value) => value,
+                Err(error) => panic!("symbol {:?}: {error}", spec.symbol),
+            };
+            assert!(cstring.as_bytes_with_nul().ends_with(&[0]));
+            assert_eq!(cstring.as_bytes(), spec.symbol.as_bytes());
+        }
     }
 
     #[test]
