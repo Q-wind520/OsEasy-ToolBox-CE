@@ -44,6 +44,9 @@ impl Platform for WinPlatform {
     fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()> {
         registry::write_registry_string(key, value_name, value)
     }
+    fn delete_registry_tree(&self, key: &str) -> Result<()> {
+        registry::delete_registry_tree(key)
+    }
     fn register_hotkey(&self, id: u32, mods: u32, vk: u32) -> Result<()> {
         hotkey::register_hotkey(id, mods, vk)
     }

@@ -19,6 +19,7 @@ pub enum UiMessage {
     ResumeStudent,
     StartStudent,
     RegisterStickyKey,
+    UnregisterStickyKey,
     Screenshot,
     RunDaemon,
     // 其他管理

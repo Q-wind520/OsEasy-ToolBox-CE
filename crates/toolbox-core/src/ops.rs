@@ -138,9 +138,14 @@ impl<P: Platform> Ops<P> {
         );
         self.platform
             .write_file(&Path::new(SCRIPT_DIR).join(script), &content)?;
-        let key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe";
         let value = format!("{SCRIPT_DIR}\\{script}");
-        self.platform.write_registry_string(key, "Debugger", &value)
+        self.platform
+            .write_registry_string(crate::STICKY_KEY_SUBKEY, "Debugger", &value)
+    }
+
+    /// Removes the sticky-key `Debugger` hijack.
+    pub fn unregister_sticky_key(&self) -> Result<()> {
+        self.platform.delete_registry_tree(crate::STICKY_KEY_SUBKEY)
     }
 
     pub fn check_first_launch(&mut self) -> Result<bool> {
@@ -214,6 +219,10 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(format!("reg:{key}|{value_name}|{value}"));
+            Ok(())
+        }
+        fn delete_registry_tree(&self, key: &str) -> Result<()> {
+            self.calls.borrow_mut().push(format!("regdel:{key}"));
             Ok(())
         }
         fn register_hotkey(&self, id: u32, mods: u32, vk: u32) -> Result<()> {
@@ -496,15 +505,32 @@ mod tests {
             Err(e) => panic!("register failed: {e}"),
         }
         let calls = ops.platform.calls();
-        let expected_key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe";
         let entry = calls
             .iter()
             .find(|c| c.starts_with("reg:"))
             .cloned()
             .unwrap_or_default();
-        assert!(entry.contains(expected_key), "{entry}");
+        assert!(entry.contains(crate::STICKY_KEY_SUBKEY), "{entry}");
+        assert!(!entry.contains("HKLM"), "{entry}");
         assert!(entry.contains("|Debugger|"), "{entry}");
         assert!(entry.ends_with("k.bat"), "{entry}");
+    }
+
+    #[test]
+    fn sticky_key_subkey_is_relative_to_hklm() {
+        assert!(crate::STICKY_KEY_SUBKEY.starts_with("SOFTWARE\\"));
+        assert!(!crate::STICKY_KEY_SUBKEY.starts_with("HKLM"));
+    }
+
+    #[test]
+    fn unregister_sticky_key_deletes_the_same_subkey() {
+        let ops = ops(MockPlatform::default());
+        match ops.unregister_sticky_key() {
+            Ok(()) => {}
+            Err(error) => panic!("unregister failed: {error}"),
+        }
+        let calls = ops.platform.calls();
+        assert_eq!(calls, vec![format!("regdel:{}", crate::STICKY_KEY_SUBKEY)]);
     }
 
     #[test]

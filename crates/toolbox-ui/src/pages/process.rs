@@ -15,6 +15,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         iced::widget::button("恢复学生端").on_press(UiMessage::ResumeStudent),
         iced::widget::button("启动学生端").on_press(UiMessage::StartStudent),
         iced::widget::button("注册粘滞键替换").on_press(UiMessage::RegisterStickyKey),
+        iced::widget::button("取消粘滞键替换").on_press(UiMessage::UnregisterStickyKey),
         iced::widget::button("Alt+X 屏幕截图").on_press(UiMessage::Screenshot),
         iced::widget::button(daemon).on_press(UiMessage::RunDaemon),
     ]

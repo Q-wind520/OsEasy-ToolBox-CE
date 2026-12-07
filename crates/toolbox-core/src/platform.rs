@@ -34,7 +34,10 @@ pub trait Platform {
     fn suspend_process(&self, name: &str) -> Result<()>;
     fn resume_process(&self, name: &str) -> Result<()>;
     fn terminate_process(&self, name: &str) -> Result<()>;
+    /// Writes a `REG_SZ` value under `HKEY_LOCAL_MACHINE`; `key` is the
+    /// subkey relative to the root and must not start with `HKLM\`.
     fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()>;
+    fn delete_registry_tree(&self, key: &str) -> Result<()>;
     fn register_hotkey(&self, id: u32, mods: u32, vk: u32) -> Result<()>;
     fn screenshot(&self, path: &Path) -> Result<()>;
     fn rename(&self, from: &Path, to: &Path) -> Result<()>;

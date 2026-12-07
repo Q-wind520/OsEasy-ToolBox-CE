@@ -263,6 +263,10 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             let outcome = app.ops.register_sticky_key(ScriptKind::K);
             app.report(outcome, "粘滞键替换已注册");
         }
+        UiMessage::UnregisterStickyKey => {
+            let outcome = app.ops.unregister_sticky_key();
+            app.report(outcome, "粘滞键替换已取消");
+        }
         UiMessage::Screenshot => {
             let target = Path::new(SCRIPT_DIR).join("screenshot.bmp");
             let outcome = app.ops.platform.screenshot(&target);
