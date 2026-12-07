@@ -40,7 +40,12 @@ pub trait Platform {
     fn rename(&self, from: &Path, to: &Path) -> Result<()>;
     fn copy(&self, from: &Path, to: &Path) -> Result<()>;
     fn remove_file(&self, path: &Path) -> Result<()>;
-    fn run_script(&self, path: &Path) -> Result<()>;
+    /// Starts a script without waiting for it to finish and returns the
+    /// spawned process id so the caller can stop it later.
+    fn spawn_script(&self, path: &Path) -> Result<u32>;
+    /// Terminates a previously spawned process; an already exited process is
+    /// treated as success.
+    fn terminate_process_id(&self, pid: u32) -> Result<()>;
     fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult>;
     fn file_exists(&self, path: &Path) -> bool;
     fn write_file(&self, path: &Path, content: &str) -> Result<()>;

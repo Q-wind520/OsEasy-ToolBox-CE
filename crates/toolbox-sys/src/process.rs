@@ -1,5 +1,5 @@
 use toolbox_core::Result;
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next,
     PROCESSENTRY32W, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32,
@@ -74,6 +74,30 @@ pub fn suspend_process(name: &str) -> Result<()> {
 pub fn resume_process(name: &str) -> Result<()> {
     if let Some(pid) = find_pid(name)? {
         change_threads(pid, false)?;
+    }
+    Ok(())
+}
+
+/// Terminates a process by id. A process that has already exited is treated as
+/// success, so stopping a finished helper script is idempotent.
+pub fn terminate_process_id(pid: u32) -> Result<()> {
+    unsafe {
+        // SAFETY: 句柄来自 OpenProcess，TerminateProcess 后关闭。
+        match OpenProcess(PROCESS_TERMINATE, false, pid) {
+            Ok(process) => {
+                let result =
+                    TerminateProcess(process, 1).map_err(|e| map_win32("TerminateProcess", e));
+                let _ = CloseHandle(process);
+                result?;
+            }
+            Err(error)
+                if error.code()
+                    == windows::core::HRESULT::from_win32(ERROR_INVALID_PARAMETER.0) =>
+            {
+                // ERROR_INVALID_PARAMETER 表示该 PID 已不存在。
+            }
+            Err(error) => return Err(map_win32("OpenProcess", error)),
+        }
     }
     Ok(())
 }

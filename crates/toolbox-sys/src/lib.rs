@@ -65,8 +65,11 @@ impl Platform for WinPlatform {
             Err(e) => Err(e.into()),
         }
     }
-    fn run_script(&self, path: &Path) -> Result<()> {
-        command::run_script(path)
+    fn spawn_script(&self, path: &Path) -> Result<u32> {
+        command::spawn_script(path)
+    }
+    fn terminate_process_id(&self, pid: u32) -> Result<()> {
+        process::terminate_process_id(pid)
     }
     fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult> {
         dll::call_dll(dll_path, func)

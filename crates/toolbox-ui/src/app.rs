@@ -268,11 +268,23 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             let outcome = app.ops.platform.screenshot(&target);
             app.report(outcome, "截图已保存");
         }
-        UiMessage::RunDaemon => {
-            let target = Path::new(SCRIPT_DIR).join("k.bat");
-            let outcome = app.ops.platform.run_script(&target);
-            app.report(outcome, "守护进程已启动");
-        }
+        UiMessage::RunDaemon => match app.state.daemon_pid {
+            Some(pid) => {
+                let outcome = app.ops.stop_job(pid);
+                if outcome.is_ok() {
+                    app.state.daemon_pid = None;
+                }
+                app.report(outcome, "守护进程已停止");
+            }
+            None => match app.ops.start_killer(ScriptKind::K) {
+                Ok(pid) => {
+                    app.state.daemon_pid = Some(pid);
+                    app.state
+                        .push_message(UiMessage::Toast("守护进程已启动".into()));
+                }
+                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            },
+        },
         UiMessage::DeleteScripts => {
             for name in toolbox_core::script_names() {
                 let _ = app
@@ -284,16 +296,29 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 .push_message(UiMessage::Toast("已尝试删除脚本文件".into()));
         }
         UiMessage::DeleteDriver => {
-            let outcome = app.ops.write_and_run_script(ScriptKind::D);
-            app.report(outcome, "删除驱动脚本已执行");
+            let outcome = app.ops.delete_driver().map(|_| ());
+            app.report(outcome, "删除驱动脚本已在后台执行");
         }
-        UiMessage::StopNetworkService => {
-            let outcome = app.ops.write_and_run_script(ScriptKind::Net);
-            app.report(outcome, "网络管控脚本已执行");
-        }
+        UiMessage::StopNetworkService => match app.state.net_guard_pid {
+            Some(pid) => {
+                let outcome = app.ops.stop_job(pid);
+                if outcome.is_ok() {
+                    app.state.net_guard_pid = None;
+                }
+                app.report(outcome, "网络管控守护已停止");
+            }
+            None => match app.ops.stop_network_control() {
+                Ok(pid) => {
+                    app.state.net_guard_pid = Some(pid);
+                    app.state
+                        .push_message(UiMessage::Toast("网络管控已停止，后台守护已启动".into()));
+                }
+                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            },
+        },
         UiMessage::StopUsbService => {
-            let outcome = app.ops.write_and_run_script(ScriptKind::Usb);
-            app.report(outcome, "USB 管控脚本已执行");
+            let outcome = app.ops.stop_usb_control().map(|_| ());
+            app.report(outcome, "USB 管控脚本已在后台执行");
         }
         UiMessage::RestoreBackups => {
             let outcome = app.ops.restore_screenrender();

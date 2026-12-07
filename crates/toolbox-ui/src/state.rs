@@ -68,6 +68,8 @@ pub struct AppState {
     pub bg_path: Option<PathBuf>,
     pub replace_installed: bool,
     pub logs_open: bool,
+    pub daemon_pid: Option<u32>,
+    pub net_guard_pid: Option<u32>,
 }
 
 impl AppState {
@@ -84,6 +86,8 @@ impl AppState {
             bg_path: config.bg_path.clone(),
             replace_installed: false,
             logs_open: false,
+            daemon_pid: None,
+            net_guard_pid: None,
         };
         state.trim_logs();
         state

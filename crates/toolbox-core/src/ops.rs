@@ -30,19 +30,60 @@ impl<P: Platform> Ops<P> {
     }
 
     /// Writes the script for `kind` with the current student configuration and
-    /// launches it through the platform.
-    pub fn write_and_run_script(&self, kind: ScriptKind) -> Result<()> {
+    /// returns its path.
+    fn write_script(
+        &self,
+        kind: ScriptKind,
+        del_multi_client: bool,
+        logout: bool,
+    ) -> Result<std::path::PathBuf> {
         let name = script_file_name(kind);
         let content = script_content(
             kind,
             &self.config.student_path,
             &self.config.student_exe_name,
-            true,
-            false,
+            del_multi_client,
+            logout,
         );
         let path = Path::new(SCRIPT_DIR).join(name);
         self.platform.write_file(&path, &content)?;
-        self.platform.run_script(&path)
+        Ok(path)
+    }
+
+    /// Writes and starts the killer loop, returning the script process id.
+    pub fn start_killer(&self, kind: ScriptKind) -> Result<u32> {
+        if !matches!(kind, ScriptKind::K | ScriptKind::Kv2) {
+            return Err(ToolError::Cancelled);
+        }
+        let path = self.write_script(kind, false, false)?;
+        self.platform.spawn_script(&path)
+    }
+
+    /// Stops a script started by [`Ops::start_killer`] or
+    /// [`Ops::stop_network_control`].
+    pub fn stop_job(&self, pid: u32) -> Result<()> {
+        self.platform.terminate_process_id(pid)
+    }
+
+    /// Writes and starts the network unlock loop, then stops the driver
+    /// service. The loop stays alive until [`Ops::stop_job`] is called.
+    pub fn stop_network_control(&self) -> Result<u32> {
+        let path = self.write_script(ScriptKind::Net, false, false)?;
+        let pid = self.platform.spawn_script(&path)?;
+        self.platform.set_service("OeNetlimit", false)?;
+        Ok(pid)
+    }
+
+    /// Writes and starts the USB unlock script. The script reboots the machine.
+    pub fn stop_usb_control(&self) -> Result<u32> {
+        let path = self.write_script(ScriptKind::Usb, false, false)?;
+        self.platform.spawn_script(&path)
+    }
+
+    /// Writes and starts the driver deletion script.
+    pub fn delete_driver(&self) -> Result<u32> {
+        let path = self.write_script(ScriptKind::D, true, false)?;
+        self.platform.spawn_script(&path)
     }
 
     pub fn suspend_student(&self) -> Result<()> {
@@ -126,6 +167,9 @@ mod tests {
     struct MockPlatform {
         calls: RefCell<Vec<String>>,
         last_write: RefCell<Option<(std::path::PathBuf, String)>>,
+        spawned: RefCell<Vec<(std::path::PathBuf, u32)>>,
+        terminated: RefCell<Vec<u32>>,
+        next_pid: u32,
         status: ServiceStatus,
         helper_exists: bool,
         backup_exists: bool,
@@ -202,10 +246,21 @@ mod tests {
                 .push(format!("remove:{}", path.display()));
             Ok(())
         }
-        fn run_script(&self, path: &Path) -> Result<()> {
+        fn spawn_script(&self, path: &Path) -> Result<u32> {
+            let pid = if self.next_pid == 0 {
+                4242
+            } else {
+                self.next_pid
+            };
             self.calls
                 .borrow_mut()
-                .push(format!("script:{}", path.display()));
+                .push(format!("spawn:{}", path.display()));
+            self.spawned.borrow_mut().push((path.to_path_buf(), pid));
+            Ok(pid)
+        }
+        fn terminate_process_id(&self, pid: u32) -> Result<()> {
+            self.calls.borrow_mut().push(format!("kill:{pid}"));
+            self.terminated.borrow_mut().push(pid);
             Ok(())
         }
         fn call_dll(&self, _dll_path: &Path, _func: DllFunc) -> Result<DllResult> {
@@ -236,6 +291,20 @@ mod tests {
             platform,
             config: Config::default(),
         }
+    }
+
+    fn position_of(calls: &[String], needle: &str) -> usize {
+        calls
+            .iter()
+            .position(|call| call == needle)
+            .unwrap_or_else(|| panic!("missing {needle}: {calls:?}"))
+    }
+
+    fn position_starting_with(calls: &[String], prefix: &str) -> usize {
+        calls
+            .iter()
+            .position(|call| call.starts_with(prefix))
+            .unwrap_or_else(|| panic!("missing {prefix}: {calls:?}"))
     }
 
     #[test]
@@ -275,28 +344,85 @@ mod tests {
     }
 
     #[test]
-    fn write_and_run_script_writes_the_matching_script_before_running_it() {
+    fn start_killer_writes_k_script_before_spawning() {
         let ops = ops(MockPlatform::default());
-        match ops.write_and_run_script(ScriptKind::Net) {
-            Ok(()) => {}
-            Err(error) => panic!("write_and_run failed: {error}"),
+        match ops.start_killer(ScriptKind::K) {
+            Ok(_) => {}
+            Err(error) => panic!("start_killer failed: {error}"),
         }
         let calls = ops.platform.calls();
-        let write = calls.iter().position(|call| call.starts_with("write:"));
-        let run = calls.iter().position(|call| call.starts_with("script:"));
-        assert!(write.is_some(), "{calls:?}");
-        assert!(run.is_some(), "{calls:?}");
-        assert!(write < run, "{calls:?}");
-        assert!(calls[run.unwrap_or(0)].ends_with("net.bat"), "{calls:?}");
+        let write = position_starting_with(&calls, "write:");
+        let spawn = position_starting_with(&calls, "spawn:");
+        assert!(write < spawn, "{calls:?}");
+        assert!(calls[write].ends_with("k.bat"), "{calls:?}");
+        assert!(calls[spawn].ends_with("k.bat"), "{calls:?}");
 
         let written = ops.platform.last_write.borrow().clone();
         match written {
             Some((path, content)) => {
-                assert!(path.ends_with("net.bat"), "{}", path.display());
+                assert!(path.ends_with("k.bat"), "{}", path.display());
                 assert!(content.contains("taskkill"), "{content}");
             }
             None => panic!("script content was not written"),
         }
+    }
+
+    #[test]
+    fn start_killer_returns_the_spawned_pid() {
+        let ops = ops(MockPlatform::default());
+        let pid = match ops.start_killer(ScriptKind::Kv2) {
+            Ok(pid) => pid,
+            Err(error) => panic!("start_killer failed: {error}"),
+        };
+        assert_eq!(pid, 4242);
+        assert_eq!(ops.platform.spawned.borrow()[0].1, 4242);
+    }
+
+    #[test]
+    fn start_killer_rejects_non_killer_scripts() {
+        let ops = ops(MockPlatform::default());
+        assert!(ops.start_killer(ScriptKind::D).is_err());
+        assert!(ops.platform.calls().is_empty());
+    }
+
+    #[test]
+    fn stop_network_control_spawns_then_stops_oenetlimit() {
+        let ops = ops(MockPlatform::default());
+        match ops.stop_network_control() {
+            Ok(_) => {}
+            Err(error) => panic!("stop_network_control failed: {error}"),
+        }
+        let calls = ops.platform.calls();
+        let write = position_starting_with(&calls, "write:");
+        let spawn = position_starting_with(&calls, "spawn:");
+        let service = position_of(&calls, "service:OeNetlimit:false");
+        assert!(write < spawn, "{calls:?}");
+        assert!(spawn < service, "{calls:?}");
+        assert!(calls[spawn].ends_with("net.bat"), "{calls:?}");
+    }
+
+    #[test]
+    fn stop_job_terminates_the_given_pid() {
+        let ops = ops(MockPlatform::default());
+        match ops.stop_job(99) {
+            Ok(()) => {}
+            Err(error) => panic!("stop_job failed: {error}"),
+        }
+        assert_eq!(ops.platform.terminated.borrow().as_slice(), [99]);
+    }
+
+    #[test]
+    fn delete_driver_spawns_d_script() {
+        let ops = ops(MockPlatform::default());
+        match ops.delete_driver() {
+            Ok(_) => {}
+            Err(error) => panic!("delete_driver failed: {error}"),
+        }
+        let calls = ops.platform.calls();
+        assert!(
+            calls.iter().any(|call| call.ends_with("d.bat")),
+            "{calls:?}"
+        );
     }
 
     #[test]
