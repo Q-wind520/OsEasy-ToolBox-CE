@@ -102,15 +102,29 @@ impl<P: Platform> Ops<P> {
             ServiceStatus::Stopped | ServiceStatus::NotFound => {}
         }
         if !self.platform.file_exists(helper_source) {
-            return Err(ToolError::Cancelled);
+            return Err(ToolError::FileMissing(helper_source.display().to_string()));
         }
         let student = &self.config.student_path;
         let original = student.join("ScreenRender.exe");
         let backup = student.join("ScreenRender_Y.exe");
-        let helper_destination = student.join("ScreenRender_Helper.exe");
-        self.platform.rename(&original, &backup)?;
-        self.platform.copy(helper_source, &helper_destination)?;
-        self.platform.rename(&helper_destination, &original)?;
+        let staged = student.join("ScreenRender_Helper.exe.new");
+        if self.platform.file_exists(&backup) {
+            return Err(ToolError::AlreadyReplaced);
+        }
+        // Stage the helper first so the original is only touched once the new
+        // binary is safely on disk.
+        self.platform.copy(helper_source, &staged)?;
+        if let Err(error) = self.platform.rename(&original, &backup) {
+            let _ = self.platform.remove_file(&staged);
+            return Err(error);
+        }
+        if let Err(error) = self.platform.rename(&staged, &original) {
+            // Put the original back so a failed swap never leaves the student
+            // client without ScreenRender.exe.
+            let _ = self.platform.rename(&backup, &original);
+            let _ = self.platform.remove_file(&staged);
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -124,11 +138,20 @@ impl<P: Platform> Ops<P> {
         let student = &self.config.student_path;
         let backup = student.join("ScreenRender_Y.exe");
         if !self.platform.file_exists(&backup) {
-            return Err(ToolError::Cancelled);
+            return Err(ToolError::FileMissing(backup.display().to_string()));
         }
         let original = student.join("ScreenRender.exe");
-        self.platform.remove_file(&original)?;
-        self.platform.rename(&backup, &original)?;
+        let staged = student.join("ScreenRender_Replaced.exe");
+        // Move the replacement aside instead of deleting it, so a failed
+        // restore can put it back and never leaves the directory empty.
+        if self.platform.file_exists(&original) {
+            self.platform.rename(&original, &staged)?;
+        }
+        if let Err(error) = self.platform.rename(&backup, &original) {
+            let _ = self.platform.rename(&staged, &original);
+            return Err(error);
+        }
+        let _ = self.platform.remove_file(&staged);
         Ok(())
     }
 
@@ -175,7 +198,9 @@ mod tests {
     use std::cell::RefCell;
     use std::path::Path;
 
-    use crate::{Config, DllFunc, DllResult, Platform, Result, ScriptKind, ServiceStatus};
+    use crate::{
+        Config, DllFunc, DllResult, Platform, Result, ScriptKind, ServiceStatus, ToolError,
+    };
 
     #[derive(Default)]
     struct MockPlatform {
@@ -187,6 +212,8 @@ mod tests {
         status: ServiceStatus,
         helper_exists: bool,
         backup_exists: bool,
+        original_exists: bool,
+        fail_rename_on: RefCell<Option<String>>,
     }
 
     impl MockPlatform {
@@ -250,6 +277,12 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(format!("rename:{}->{}", from.display(), to.display()));
+            if let Some(needle) = self.fail_rename_on.borrow().as_deref() {
+                if from.to_string_lossy().contains(needle) || to.to_string_lossy().contains(needle)
+                {
+                    return Err(ToolError::Cancelled);
+                }
+            }
             Ok(())
         }
         fn copy(&self, from: &Path, to: &Path) -> Result<()> {
@@ -292,6 +325,7 @@ mod tests {
             match name.as_str() {
                 "ScreenRender_Helper.exe" => self.helper_exists,
                 "ScreenRender_Y.exe" => self.backup_exists,
+                "ScreenRender.exe" => self.original_exists,
                 _ => false,
             }
         }
@@ -492,12 +526,128 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(file_ops.len(), 3, "{calls:?}");
-        assert!(file_ops[0].contains("ScreenRender.exe->"), "{file_ops:?}");
-        assert!(file_ops[1].starts_with("copy:"), "{file_ops:?}");
+        assert!(file_ops[0].starts_with("copy:"), "{file_ops:?}");
         assert!(
-            file_ops[2].contains("ScreenRender_Helper.exe->"),
+            file_ops[0].contains("ScreenRender_Helper.exe.new"),
             "{file_ops:?}"
         );
+        assert!(file_ops[1].contains("ScreenRender.exe->"), "{file_ops:?}");
+        assert!(
+            file_ops[2].contains("ScreenRender_Helper.exe.new->"),
+            "{file_ops:?}"
+        );
+    }
+
+    #[test]
+    fn replace_refuses_when_backup_already_exists() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Stopped,
+            helper_exists: true,
+            backup_exists: true,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.replace_screenrender(Path::new(r"C:\tmp\ScreenRender_Helper.exe"));
+        assert!(
+            matches!(result, Err(ToolError::AlreadyReplaced)),
+            "{result:?}"
+        );
+        let calls = ops.platform.calls();
+        assert!(!calls.iter().any(|c| c.starts_with("copy:")), "{calls:?}");
+    }
+
+    #[test]
+    fn replace_rolls_back_when_final_rename_fails() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Stopped,
+            helper_exists: true,
+            fail_rename_on: RefCell::new(Some("ScreenRender_Helper.exe.new".into())),
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.replace_screenrender(Path::new(r"C:\tmp\ScreenRender_Helper.exe"));
+        assert!(result.is_err(), "{result:?}");
+
+        let calls = ops.platform.calls();
+        let renames: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("rename:"))
+            .cloned()
+            .collect();
+        assert!(
+            renames
+                .last()
+                .is_some_and(|call| call.contains("ScreenRender_Y.exe->")),
+            "{renames:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("remove:") && c.contains("ScreenRender_Helper.exe.new")),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn replace_treats_not_found_service_as_stopped() {
+        let platform = MockPlatform {
+            status: ServiceStatus::NotFound,
+            helper_exists: true,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        match ops.replace_screenrender(Path::new(r"C:\tmp\ScreenRender_Helper.exe")) {
+            Ok(()) => {}
+            Err(error) => panic!("replace failed: {error}"),
+        }
+    }
+
+    #[test]
+    fn restore_rolls_back_when_restoring_backup_fails() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Stopped,
+            backup_exists: true,
+            original_exists: true,
+            fail_rename_on: RefCell::new(Some("ScreenRender_Y.exe".into())),
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.restore_screenrender();
+        assert!(result.is_err(), "{result:?}");
+
+        let calls = ops.platform.calls();
+        let renames: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("rename:"))
+            .cloned()
+            .collect();
+        assert!(
+            renames
+                .last()
+                .is_some_and(|call| call.contains("ScreenRender_Replaced.exe->")),
+            "{renames:?}"
+        );
+    }
+
+    #[test]
+    fn restore_refuses_while_service_pending() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Pending,
+            backup_exists: true,
+            original_exists: true,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.restore_screenrender();
+        assert!(
+            matches!(result, Err(ToolError::ServiceRunning("MMPC"))),
+            "{result:?}"
+        );
+        assert!(!ops
+            .platform
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("rename:")));
     }
 
     #[test]

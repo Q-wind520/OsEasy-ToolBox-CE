@@ -339,9 +339,9 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 app.report(outcome, "ScreenRender 已替换为拦截程序");
                 app.refresh_replace_status();
             }
-            None => app
-                .state
-                .push_message(UiMessage::Toast("未找到 ScreenRender_Helper.exe".into())),
+            None => app.state.push_message(UiMessage::Error(
+                "无法定位当前程序目录下的 ScreenRender_Helper.exe".into(),
+            )),
         },
         UiMessage::RestoreScreenRender => {
             let outcome = app.ops.restore_screenrender();
