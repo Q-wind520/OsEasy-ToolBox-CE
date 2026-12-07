@@ -17,6 +17,7 @@ use std::path::Path;
 
 use toolbox_core::{DllFunc, DllResult, Platform, Result, ServiceStatus};
 
+#[derive(Debug, Clone, Copy, Default)]
 pub struct WinPlatform;
 
 impl Platform for WinPlatform {
@@ -77,6 +78,9 @@ impl Platform for WinPlatform {
     }
     fn terminate_process_id(&self, pid: u32) -> Result<()> {
         process::terminate_process_id(pid)
+    }
+    fn is_script_host(&self, pid: u32) -> bool {
+        process::is_script_host(pid)
     }
     fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult> {
         dll::call_dll(dll_path, func)

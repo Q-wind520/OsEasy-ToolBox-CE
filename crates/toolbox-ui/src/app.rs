@@ -48,6 +48,11 @@ impl ToolboxApp {
         };
         app.sync_background();
         app.refresh_replace_status();
+        if app.ops.validate_guard_pids() {
+            app.state.daemon_pid = app.ops.config.daemon_pid;
+            app.state.net_guard_pid = app.ops.config.net_guard_pid;
+            app.save_config();
+        }
         app
     }
 
@@ -114,6 +119,14 @@ impl ToolboxApp {
                 false
             }
         }
+    }
+
+    /// Mirrors the in-memory guard pids into the config so a reopened UI can
+    /// still stop loops started by the previous session.
+    fn persist_guard_pids(&mut self) {
+        self.ops.config.daemon_pid = self.state.daemon_pid;
+        self.ops.config.net_guard_pid = self.state.net_guard_pid;
+        self.save_config();
     }
 
     fn save_command(&mut self, command: &str, success: &str) {
@@ -232,14 +245,28 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             ))),
             Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
         },
-        UiMessage::ToggleService => match app.ops.toggle_service() {
+        UiMessage::ToggleService => {
+            let platform = app.ops.platform;
+            let config = app.ops.config.clone();
+            app.state
+                .push_message(UiMessage::Toast("正在切换根服务…".into()));
+            return Task::perform(
+                async move {
+                    Ops { platform, config }
+                        .toggle_service()
+                        .map_err(|error| error.to_string())
+                },
+                UiMessage::ServiceToggled,
+            );
+        }
+        UiMessage::ServiceToggled(result) => match result {
             Ok(ServiceStatus::Running) => app
                 .state
                 .push_message(UiMessage::Toast("根服务已启动".into())),
             Ok(_) => app
                 .state
                 .push_message(UiMessage::Toast("根服务已停止".into())),
-            Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
+            Err(error) => app.state.push_message(UiMessage::Error(error)),
         },
         UiMessage::SuspendStudent => {
             let outcome = app.ops.suspend_student();
@@ -277,12 +304,14 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 let outcome = app.ops.stop_job(pid);
                 if outcome.is_ok() {
                     app.state.daemon_pid = None;
+                    app.persist_guard_pids();
                 }
                 app.report(outcome, "守护进程已停止");
             }
             None => match app.ops.start_killer(ScriptKind::K) {
                 Ok(pid) => {
                     app.state.daemon_pid = Some(pid);
+                    app.persist_guard_pids();
                     app.state
                         .push_message(UiMessage::Toast("守护进程已启动".into()));
                 }
@@ -308,17 +337,33 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 let outcome = app.ops.stop_job(pid);
                 if outcome.is_ok() {
                     app.state.net_guard_pid = None;
+                    app.persist_guard_pids();
                 }
                 app.report(outcome, "网络管控守护已停止");
             }
-            None => match app.ops.stop_network_control() {
-                Ok(pid) => {
-                    app.state.net_guard_pid = Some(pid);
-                    app.state
-                        .push_message(UiMessage::Toast("网络管控已停止，后台守护已启动".into()));
-                }
-                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
-            },
+            None => {
+                let platform = app.ops.platform;
+                let config = app.ops.config.clone();
+                app.state
+                    .push_message(UiMessage::Toast("正在停止网络管控…".into()));
+                return Task::perform(
+                    async move {
+                        Ops { platform, config }
+                            .stop_network_control()
+                            .map_err(|error| error.to_string())
+                    },
+                    UiMessage::NetworkGuardStarted,
+                );
+            }
+        },
+        UiMessage::NetworkGuardStarted(result) => match result {
+            Ok(pid) => {
+                app.state.net_guard_pid = Some(pid);
+                app.persist_guard_pids();
+                app.state
+                    .push_message(UiMessage::Toast("网络管控已停止，后台守护已启动".into()));
+            }
+            Err(error) => app.state.push_message(UiMessage::Error(error)),
         },
         UiMessage::StopUsbService => {
             let outcome = app.ops.stop_usb_control().map(|_| ());

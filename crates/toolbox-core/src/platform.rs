@@ -51,6 +51,9 @@ pub trait Platform {
     /// Terminates a previously spawned process; an already exited process is
     /// treated as success.
     fn terminate_process_id(&self, pid: u32) -> Result<()>;
+    /// True only when `pid` is a live `cmd.exe`, so a persisted guard id whose
+    /// process was recycled by something else is never terminated.
+    fn is_script_host(&self, pid: u32) -> bool;
     fn call_dll(&self, dll_path: &Path, func: DllFunc) -> Result<DllResult>;
     fn file_exists(&self, path: &Path) -> bool;
     fn write_file(&self, path: &Path, content: &str) -> Result<()>;

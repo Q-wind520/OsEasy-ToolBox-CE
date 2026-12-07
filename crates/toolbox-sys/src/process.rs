@@ -78,6 +78,34 @@ pub fn resume_process(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// True only when `pid` is a live `cmd.exe`. Guard scripts are spawned as
+/// `cmd /C`, and a persisted pid may have been reused by an unrelated process.
+pub fn is_script_host(pid: u32) -> bool {
+    unsafe {
+        // SAFETY: 快照句柄在使用后总是关闭；条目结构体按 Win32 要求设置 dwSize。
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut walked = Process32FirstW(snapshot, &mut entry);
+        let mut found = false;
+        while walked.is_ok() {
+            if entry.th32ProcessID == pid {
+                let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(260);
+                let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                found = exe.eq_ignore_ascii_case("cmd.exe");
+                break;
+            }
+            walked = Process32NextW(snapshot, &mut entry);
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
 /// Terminates a process by id. A process that has already exited is treated as
 /// success, so stopping a finished helper script is idempotent.
 pub fn terminate_process_id(pid: u32) -> Result<()> {

@@ -20,6 +20,9 @@ impl<P: Platform> Ops<P> {
     /// Returns the state the service was switched to.
     pub fn toggle_service(&self) -> Result<ServiceStatus> {
         let status = self.platform.service_status("MMPC")?;
+        if status == ServiceStatus::Pending {
+            return Err(ToolError::ServiceRunning("MMPC"));
+        }
         let start = status != ServiceStatus::Running;
         self.platform.set_service("MMPC", start)?;
         Ok(if start {
@@ -65,12 +68,35 @@ impl<P: Platform> Ops<P> {
         self.platform.terminate_process_id(pid)
     }
 
+    /// Drops guard pids that no longer point at a live `cmd.exe`, so a
+    /// restarted UI neither shows a stale stop toggle nor kills an unrelated
+    /// process that reused the pid. Returns whether anything changed.
+    pub fn validate_guard_pids(&mut self) -> bool {
+        let daemon = self
+            .config
+            .daemon_pid
+            .filter(|pid| self.platform.is_script_host(*pid));
+        let net = self
+            .config
+            .net_guard_pid
+            .filter(|pid| self.platform.is_script_host(*pid));
+        let changed = daemon != self.config.daemon_pid || net != self.config.net_guard_pid;
+        self.config.daemon_pid = daemon;
+        self.config.net_guard_pid = net;
+        changed
+    }
+
     /// Writes and starts the network unlock loop, then stops the driver
     /// service. The loop stays alive until [`Ops::stop_job`] is called.
     pub fn stop_network_control(&self) -> Result<u32> {
         let path = self.write_script(ScriptKind::Net, false, false)?;
         let pid = self.platform.spawn_script(&path)?;
-        self.platform.set_service("OeNetlimit", false)?;
+        if let Err(error) = self.platform.set_service("OeNetlimit", false) {
+            // Never leave the endless killer loop running without a pid the
+            // caller can use to stop it.
+            let _ = self.platform.terminate_process_id(pid);
+            return Err(error);
+        }
         Ok(pid)
     }
 
@@ -260,6 +286,8 @@ mod tests {
         original_exists: bool,
         existing_student: Vec<String>,
         existing_backups: Vec<String>,
+        alive_hosts: Vec<u32>,
+        fail_service_on: Option<String>,
         fail_rename_on: RefCell<Option<String>>,
     }
 
@@ -284,6 +312,13 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(format!("service:{name}:{start}"));
+            if self
+                .fail_service_on
+                .as_deref()
+                .is_some_and(|needle| name.contains(needle))
+            {
+                return Err(ToolError::Cancelled);
+            }
             Ok(())
         }
         fn suspend_process(&self, name: &str) -> Result<()> {
@@ -360,6 +395,9 @@ mod tests {
             self.calls.borrow_mut().push(format!("kill:{pid}"));
             self.terminated.borrow_mut().push(pid);
             Ok(())
+        }
+        fn is_script_host(&self, pid: u32) -> bool {
+            self.alive_hosts.contains(&pid)
         }
         fn call_dll(&self, _dll_path: &Path, _func: DllFunc) -> Result<DllResult> {
             Ok(DllResult::I32(0))
@@ -514,6 +552,53 @@ mod tests {
     }
 
     #[test]
+    fn stop_network_control_kills_the_guard_when_the_service_stop_fails() {
+        let platform = MockPlatform {
+            fail_service_on: Some("OeNetlimit".into()),
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.stop_network_control();
+        assert!(result.is_err(), "{result:?}");
+        let pid = ops.platform.spawned.borrow()[0].1;
+        assert_eq!(ops.platform.terminated.borrow().as_slice(), [pid]);
+    }
+
+    #[test]
+    fn toggle_service_refuses_while_the_service_is_pending() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Pending,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.toggle_service();
+        assert!(result.is_err(), "{result:?}");
+        assert!(
+            !ops.platform
+                .calls()
+                .iter()
+                .any(|call| call.starts_with("service:")),
+            "toggled a service that was still switching"
+        );
+    }
+
+    #[test]
+    fn validate_guard_pids_drops_stale_and_foreign_pids() {
+        let platform = MockPlatform {
+            alive_hosts: vec![100],
+            ..Default::default()
+        };
+        let mut ops = ops(platform);
+        ops.config.daemon_pid = Some(100);
+        ops.config.net_guard_pid = Some(200);
+
+        assert!(ops.validate_guard_pids());
+        assert_eq!(ops.config.daemon_pid, Some(100));
+        assert_eq!(ops.config.net_guard_pid, None);
+        assert!(!ops.validate_guard_pids());
+    }
+
+    #[test]
     fn stop_job_terminates_the_given_pid() {
         let ops = ops(MockPlatform::default());
         match ops.stop_job(99) {
@@ -592,13 +677,39 @@ mod tests {
             Ok(count) => count,
             Err(error) => panic!("restore failed: {error}"),
         };
-        assert_eq!(count, 8);
+        assert_eq!(count, 9);
         let calls = ops.platform.calls();
         let copies: Vec<_> = calls
             .iter()
             .filter(|call| call.starts_with(&format!("copy:{}", crate::BACKUP_DIR)))
             .collect();
-        assert_eq!(copies.len(), 8, "{calls:?}");
+        assert_eq!(copies.len(), 9, "{calls:?}");
+    }
+
+    #[test]
+    fn every_file_deleted_by_the_driver_script_is_backed_up() {
+        let content = crate::script_content(
+            ScriptKind::D,
+            Path::new(crate::DEFAULT_STUDENT_PATH),
+            "Student.exe",
+            true,
+            false,
+        );
+        let backups: Vec<&str> = crate::student_backup_files()
+            .iter()
+            .map(|path| path.rsplit('\\').next().unwrap_or(*path))
+            .collect();
+        let mut checked = 0;
+        for line in content.lines() {
+            if let Some(name) = line.trim().strip_prefix("del /F /S ") {
+                checked += 1;
+                assert!(
+                    backups.contains(&name.trim()),
+                    "{name} is deleted but never backed up"
+                );
+            }
+        }
+        assert_eq!(checked, 9, "{content}");
     }
 
     #[test]

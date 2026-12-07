@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use toolbox_core::Config;
+use toolbox_core::{Config, ServiceStatus};
 
 pub const MAX_LOG_LINES: usize = 500;
 
@@ -15,6 +15,7 @@ pub enum UiMessage {
     // 进程管理
     QueryServiceStatus,
     ToggleService,
+    ServiceToggled(std::result::Result<ServiceStatus, String>),
     SuspendStudent,
     ResumeStudent,
     StartStudent,
@@ -26,6 +27,7 @@ pub enum UiMessage {
     DeleteScripts,
     DeleteDriver,
     StopNetworkService,
+    NetworkGuardStarted(std::result::Result<u32, String>),
     StopUsbService,
     RestoreBackups,
     RegisterV2Key,
@@ -87,8 +89,8 @@ impl AppState {
             bg_path: config.bg_path.clone(),
             replace_installed: false,
             logs_open: false,
-            daemon_pid: None,
-            net_guard_pid: None,
+            daemon_pid: config.daemon_pid,
+            net_guard_pid: config.net_guard_pid,
         };
         state.trim_logs();
         state
@@ -155,11 +157,15 @@ mod tests {
             bg_opacity: 0.25,
             font_path: Some(PathBuf::from(r"C:\fonts\test.ttf")),
             bg_path: Some(PathBuf::from(r"C:\images\test.png")),
+            daemon_pid: Some(7),
+            net_guard_pid: Some(8),
             ..Default::default()
         };
         let state = AppState::new(vec![], &config);
         assert!(!state.theme_light);
         assert!((state.bg_opacity - 0.25).abs() < f32::EPSILON);
+        assert_eq!(state.daemon_pid, Some(7));
+        assert_eq!(state.net_guard_pid, Some(8));
         assert_eq!(
             state.font_path.as_deref(),
             Some(std::path::Path::new(r"C:\fonts\test.ttf"))
