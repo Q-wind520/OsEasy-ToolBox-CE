@@ -574,6 +574,8 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
             }
         }
+        // Wired up by the home page task.
+        _ => {}
     }
     Task::none()
 }

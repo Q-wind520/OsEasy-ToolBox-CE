@@ -1,8 +1,16 @@
 use std::path::PathBuf;
 
-use toolbox_core::{Config, ServiceStatus};
+use toolbox_core::{
+    ClassOptions, ClassRun, ClassStep, ClassStepOutcome, Config, EndRun, EndStep, ServiceStatus,
+};
 
 pub const MAX_LOG_LINES: usize = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewMode {
+    Home,
+    Advanced,
+}
 
 #[derive(Debug, Clone)]
 pub enum UiMessage {
@@ -12,6 +20,20 @@ pub enum UiMessage {
     DismissToast,
     ToggleLogs,
     ClearLogs,
+    // 上课首页
+    ShowHome,
+    ShowAdvanced,
+    ToggleClassOption(ClassStep, bool),
+    StartClass,
+    EndClass,
+    ClassStepFinished {
+        step: ClassStep,
+        outcome: std::result::Result<ClassStepOutcome, String>,
+    },
+    EndStepFinished {
+        step: EndStep,
+        outcome: std::result::Result<(), String>,
+    },
     // 进程管理
     QueryServiceStatus,
     ToggleService,
@@ -35,7 +57,11 @@ pub enum UiMessage {
     ReplaceScreenRender,
     RestoreScreenRender,
     ReadInterceptedCommand,
-    RegisterHotkey { id: u32, mods: u32, vk: u32 },
+    RegisterHotkey {
+        id: u32,
+        mods: u32,
+        vk: u32,
+    },
     // DLL 工具
     CallDll(usize),
     // 广播命令
@@ -73,6 +99,12 @@ pub struct AppState {
     pub logs_open: bool,
     pub daemon_pid: Option<u32>,
     pub net_guard_pid: Option<u32>,
+    pub view: ViewMode,
+    pub class_options: ClassOptions,
+    pub class_active: bool,
+    pub class_run: Option<ClassRun>,
+    pub end_run: Option<EndRun>,
+    pub class_error: Option<String>,
 }
 
 impl AppState {
@@ -91,6 +123,12 @@ impl AppState {
             logs_open: false,
             daemon_pid: config.daemon_pid,
             net_guard_pid: config.net_guard_pid,
+            view: ViewMode::Home,
+            class_options: config.class_options,
+            class_active: config.class_active,
+            class_run: None,
+            end_run: None,
+            class_error: None,
         };
         state.trim_logs();
         state
@@ -142,7 +180,7 @@ impl AppState {
 mod tests {
     use std::path::PathBuf;
 
-    use toolbox_core::Config;
+    use toolbox_core::{ClassOptions, Config};
 
     use crate::state::{AppState, UiMessage, MAX_LOG_LINES};
 
@@ -159,6 +197,11 @@ mod tests {
             bg_path: Some(PathBuf::from(r"C:\images\test.png")),
             daemon_pid: Some(7),
             net_guard_pid: Some(8),
+            class_options: ClassOptions {
+                unlock_network: false,
+                ..Default::default()
+            },
+            class_active: true,
             ..Default::default()
         };
         let state = AppState::new(vec![], &config);
@@ -166,6 +209,8 @@ mod tests {
         assert!((state.bg_opacity - 0.25).abs() < f32::EPSILON);
         assert_eq!(state.daemon_pid, Some(7));
         assert_eq!(state.net_guard_pid, Some(8));
+        assert!(!state.class_options.unlock_network);
+        assert!(state.class_active);
         assert_eq!(
             state.font_path.as_deref(),
             Some(std::path::Path::new(r"C:\fonts\test.ttf"))

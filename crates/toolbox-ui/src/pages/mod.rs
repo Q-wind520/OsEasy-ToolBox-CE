@@ -3,6 +3,7 @@ pub mod appearance;
 pub mod broadcast;
 pub mod command;
 pub mod dll;
+pub mod home;
 pub mod other;
 pub mod process;
 
