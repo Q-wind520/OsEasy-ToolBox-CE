@@ -28,24 +28,16 @@ const STEPS: [(ClassStep, &str, &str); 4] = [
 ];
 
 pub fn primary_label(state: &AppState) -> &'static str {
-    if state
-        .end_run
-        .as_ref()
-        .is_some_and(|run| run.failed_step().is_some())
-    {
+    if state.end_step_failed() {
         return "重试结束上课";
     }
     if state.end_run.is_some() {
         return "正在结束…";
     }
-    if state
-        .class_run
-        .as_ref()
-        .is_some_and(|run| run.failed_step().is_some())
-    {
+    if state.class_step_failed() {
         return "重试开始上课";
     }
-    if state.class_run.as_ref().is_some_and(|run| !run.finished()) {
+    if state.class_running() {
         return "正在执行…";
     }
     if state.class_active {
@@ -56,17 +48,16 @@ pub fn primary_label(state: &AppState) -> &'static str {
 }
 
 pub fn class_status_label(state: &AppState) -> &'static str {
+    if state.end_step_failed() {
+        return "已暂停";
+    }
     if state.end_run.is_some() {
         return "正在结束";
     }
-    if state
-        .class_run
-        .as_ref()
-        .is_some_and(|run| run.failed_step().is_some())
-    {
+    if state.class_step_failed() {
         return "已暂停";
     }
-    if state.class_run.as_ref().is_some_and(|run| !run.finished()) {
+    if state.class_running() {
         return "进行中";
     }
     if state.class_active {
@@ -97,21 +88,16 @@ pub fn step_state(state: &AppState, step: ClassStep) -> StepState {
 }
 
 fn primary_press(state: &AppState) -> Option<UiMessage> {
-    if state
-        .class_run
-        .as_ref()
-        .is_some_and(|run| run.failed_step().is_some())
-    {
-        return Some(UiMessage::StartClass);
-    }
-    if state
-        .end_run
-        .as_ref()
-        .is_some_and(|run| run.failed_step().is_some())
-    {
+    if state.end_step_failed() {
         return Some(UiMessage::EndClass);
     }
-    if state.class_run.as_ref().is_some_and(|run| !run.finished()) || state.end_run.is_some() {
+    if state.class_step_failed() {
+        return Some(UiMessage::StartClass);
+    }
+    if state.class_running() || state.end_run.is_some() {
+        return None;
+    }
+    if !state.class_active && !state.class_options.any() {
         return None;
     }
     Some(if state.class_active {
@@ -119,6 +105,12 @@ fn primary_press(state: &AppState) -> Option<UiMessage> {
     } else {
         UiMessage::StartClass
     })
+}
+
+/// Available after a failed start so a teacher can undo the steps that did
+/// run instead of being stuck retrying a step that cannot succeed.
+fn abort_press(state: &AppState) -> Option<UiMessage> {
+    (state.class_step_failed() && state.end_run.is_none()).then_some(UiMessage::EndClass)
 }
 
 fn options_locked(state: &AppState) -> bool {
@@ -133,27 +125,37 @@ fn selected_count(options: ClassOptions) -> usize {
 }
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
-    let status = container(
-        column![
-            text("上课状态").size(14),
-            text(class_status_label(state)).size(24),
-            text(format!(
-                "已选择 {} / 4 个步骤",
-                selected_count(state.class_options)
-            ))
-            .size(12),
-        ]
-        .spacing(4),
-    )
-    .padding(12)
-    .width(Length::Fill)
-    .style(container::rounded_box);
+    let mut status_lines = column![
+        text("上课状态").size(14),
+        text(class_status_label(state)).size(24),
+        text(format!(
+            "已选择 {} / 4 个步骤",
+            selected_count(state.class_options)
+        ))
+        .size(12),
+    ]
+    .spacing(4);
+    if let Some(error) = &state.class_error {
+        status_lines = status_lines.push(text(format!("错误：{error}")).size(12));
+    }
+    let status = container(status_lines)
+        .padding(12)
+        .width(Length::Fill)
+        .style(container::rounded_box);
 
     let primary = button(text(primary_label(state)).size(18))
         .on_press_maybe(primary_press(state))
         .style(button::primary)
         .width(Length::Fill)
         .padding(12);
+
+    let abort = abort_press(state).map(|message| {
+        button("放弃并恢复")
+            .on_press(message)
+            .style(button::secondary)
+            .width(Length::Fill)
+            .padding(10)
+    });
 
     let locked = options_locked(state);
     let rows: Vec<Element<'_, UiMessage>> = STEPS
@@ -172,7 +174,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
                     .into(),
                 text(step_state_label(current)).into(),
             ];
-            if current == StepState::Failed {
+            if current == StepState::Failed && state.end_run.is_none() {
                 cells.push(button("重试").on_press(UiMessage::StartClass).into());
             }
             row(cells).spacing(8).align_y(Alignment::Center).into()
@@ -195,14 +197,15 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         );
     }
 
-    let mut content = column![
-        text("一键上课").size(20),
-        status,
-        primary,
-        text("本节课的步骤").size(14),
-        Column::with_children(rows).spacing(6),
-    ]
-    .spacing(10);
+    let mut content = column![text("一键上课").size(20), status, primary];
+    if let Some(abort) = abort {
+        content = content.push(abort);
+    }
+    if !state.class_active && !state.class_options.any() {
+        content = content.push(text("请至少勾选一个步骤后再开始上课").size(12));
+    }
+    content = content.push(text("本节课的步骤").size(14));
+    content = content.push(Column::with_children(rows).spacing(6));
 
     if !hints.is_empty() {
         content = content.push(
@@ -211,9 +214,6 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
                 .width(Length::Fill)
                 .style(container::rounded_box),
         );
-    }
-    if let Some(error) = &state.class_error {
-        content = content.push(text(format!("错误：{error}")).size(12));
     }
 
     content.into()
@@ -300,5 +300,62 @@ mod tests {
     #[test]
     fn view_mode_defaults_to_home() {
         assert_eq!(state().view, ViewMode::Home);
+    }
+
+    #[test]
+    fn no_selected_step_disables_the_start_button() {
+        let mut app = state();
+        app.class_options = ClassOptions {
+            stop_service: false,
+            unlock_network: false,
+            replace_screenrender: false,
+            suspend_student: false,
+        };
+        assert_eq!(primary_label(&app), "开始上课");
+        assert!(primary_press(&app).is_none());
+    }
+
+    #[test]
+    fn failed_start_offers_a_rollback_until_the_end_run_starts() {
+        let mut app = state();
+        app.class_run = Some(ClassRun::new(vec![ClassStep::StopService]));
+        if let Some(run) = app.class_run.as_mut() {
+            run.begin_current();
+            run.fail_current();
+        }
+        assert!(matches!(abort_press(&app), Some(UiMessage::EndClass)));
+        app.end_run = Some(EndRun::new(vec![EndStep::RestoreStudent]));
+        assert!(abort_press(&app).is_none());
+    }
+
+    #[test]
+    fn failed_end_run_shows_paused_and_offers_a_retry() {
+        let mut app = state();
+        app.class_active = true;
+        app.end_run = Some(EndRun::new(vec![EndStep::RestoreStudent]));
+        if let Some(run) = app.end_run.as_mut() {
+            run.begin_current();
+            run.fail_current();
+        }
+        assert_eq!(class_status_label(&app), "已暂停");
+        assert_eq!(primary_label(&app), "重试结束上课");
+        assert!(matches!(primary_press(&app), Some(UiMessage::EndClass)));
+    }
+
+    #[test]
+    fn end_retry_wins_when_both_runs_have_a_failed_step() {
+        let mut app = state();
+        app.class_run = Some(ClassRun::new(vec![ClassStep::StopService]));
+        if let Some(run) = app.class_run.as_mut() {
+            run.begin_current();
+            run.fail_current();
+        }
+        app.end_run = Some(EndRun::new(vec![EndStep::RestoreStudent]));
+        if let Some(run) = app.end_run.as_mut() {
+            run.begin_current();
+            run.fail_current();
+        }
+        assert_eq!(primary_label(&app), "重试结束上课");
+        assert!(matches!(primary_press(&app), Some(UiMessage::EndClass)));
     }
 }

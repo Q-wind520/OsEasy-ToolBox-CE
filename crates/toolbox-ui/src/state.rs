@@ -168,6 +168,32 @@ impl AppState {
         }
     }
 
+    /// The current start run stopped on a step and waits for a retry.
+    pub fn class_step_failed(&self) -> bool {
+        self.class_run
+            .as_ref()
+            .is_some_and(|run| run.failed_step().is_some())
+    }
+
+    /// The current end run stopped on a step and waits for a retry.
+    pub fn end_step_failed(&self) -> bool {
+        self.end_run
+            .as_ref()
+            .is_some_and(|run| run.failed_step().is_some())
+    }
+
+    /// A start run was dispatched and has not finished (failed counts too).
+    pub fn class_running(&self) -> bool {
+        self.class_run.as_ref().is_some_and(|run| !run.finished())
+    }
+
+    /// A start step is executing right now, without a failure to retry.
+    pub fn start_in_flight(&self) -> bool {
+        self.class_run
+            .as_ref()
+            .is_some_and(|run| !run.finished() && run.failed_step().is_none())
+    }
+
     fn trim_logs(&mut self) {
         if self.logs.len() > MAX_LOG_LINES {
             let excess = self.logs.len() - MAX_LOG_LINES;
@@ -180,7 +206,7 @@ impl AppState {
 mod tests {
     use std::path::PathBuf;
 
-    use toolbox_core::{ClassOptions, Config};
+    use toolbox_core::{ClassOptions, ClassRun, ClassStep, Config, EndRun, EndStep};
 
     use crate::state::{AppState, UiMessage, MAX_LOG_LINES};
 
@@ -281,5 +307,41 @@ mod tests {
         assert!(state.logs_open);
         state.toggle_logs();
         assert!(!state.logs_open);
+    }
+
+    #[test]
+    fn class_run_flags_separate_running_from_failed() {
+        let mut state = state();
+        assert!(!state.class_running());
+        assert!(!state.start_in_flight());
+        assert!(!state.class_step_failed());
+
+        let mut run = ClassRun::new(vec![ClassStep::StopService]);
+        run.begin_current();
+        state.class_run = Some(run);
+        assert!(state.class_running());
+        assert!(state.start_in_flight());
+        assert!(!state.class_step_failed());
+
+        if let Some(run) = state.class_run.as_mut() {
+            run.fail_current();
+        }
+        assert!(state.class_running());
+        assert!(!state.start_in_flight());
+        assert!(state.class_step_failed());
+    }
+
+    #[test]
+    fn end_run_flags_report_a_failed_retry() {
+        let mut state = state();
+        assert!(!state.end_step_failed());
+        let mut run = EndRun::new(vec![EndStep::RestoreStudent]);
+        run.begin_current();
+        state.end_run = Some(run);
+        assert!(!state.end_step_failed());
+        if let Some(run) = state.end_run.as_mut() {
+            run.fail_current();
+        }
+        assert!(state.end_step_failed());
     }
 }

@@ -54,7 +54,16 @@ fn change_threads(pid: u32, suspend: bool) -> Result<()> {
                     if suspend {
                         let _ = SuspendThread(thread);
                     } else {
-                        let _ = ResumeThread(thread);
+                        // A thread can have been suspended more than once
+                        // (partial retry or the Advanced page). Resume until
+                        // the previous count reaches zero so one restore
+                        // always wakes the process.
+                        loop {
+                            let previous = ResumeThread(thread);
+                            if previous == 0 || previous == u32::MAX {
+                                break;
+                            }
+                        }
                     }
                     let _ = CloseHandle(thread);
                 }

@@ -676,25 +676,26 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             }
         }
         UiMessage::StartClass => {
-            if app
-                .state
-                .class_run
-                .as_ref()
-                .is_some_and(|run| run.failed_step().is_some())
-            {
+            // An end run owns the machine until it finishes or is retried.
+            if app.state.end_run.is_some() {
+                return Task::none();
+            }
+            if app.state.class_step_failed() {
                 app.state.class_error = None;
                 return dispatch_class_step(app);
             }
+            // A duplicate click while the run is in flight must not replace
+            // the run and execute the first step twice.
+            if app.state.start_in_flight() {
+                return Task::none();
+            }
             if !can_start(&app.state) {
-                app.state
-                    .push_message(UiMessage::Error("请至少选择一个上课步骤".into()));
                 return Task::none();
             }
             if app.state.class_active {
                 return Task::none();
             }
             app.state.class_error = None;
-            app.state.end_run = None;
             app.state.class_run = Some(ClassRun::new(start_steps(app.state.class_options)));
             return dispatch_class_step(app);
         }
@@ -714,11 +715,9 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                     if let Some(run) = app.state.class_run.as_mut() {
                         run.fail_current();
                     }
-                    app.state.class_error = Some(error.clone());
-                    app.state.push_message(UiMessage::Error(format!(
-                        "{} 失败：{error}",
-                        class_step_label(step)
-                    )));
+                    let message = format!("{} 失败：{error}", class_step_label(step));
+                    app.state.class_error = Some(message.clone());
+                    app.state.push_message(UiMessage::Error(message));
                     return Task::none();
                 }
             };
@@ -747,14 +746,22 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             };
         }
         UiMessage::EndClass => {
-            if app
-                .state
-                .end_run
-                .as_ref()
-                .is_some_and(|run| run.failed_step().is_some())
-            {
+            if app.state.end_step_failed() {
                 app.state.class_error = None;
                 return dispatch_end_step(app);
+            }
+            // Do not replace an end run that is still executing.
+            if app.state.end_run.is_some() {
+                return Task::none();
+            }
+            // A start step is executing; wait for it to finish or fail.
+            if app.state.start_in_flight() {
+                return Task::none();
+            }
+            // Ending is only meaningful for an active session, or as the
+            // rollback offered after a start step failed.
+            if !app.state.class_active && !app.state.class_step_failed() {
+                return Task::none();
             }
             let service_running = matches!(
                 app.ops.platform.service_status("MMPC"),
@@ -783,11 +790,9 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 if let Some(run) = app.state.end_run.as_mut() {
                     run.fail_current();
                 }
-                app.state.class_error = Some(error.clone());
-                app.state.push_message(UiMessage::Error(format!(
-                    "{} 失败：{error}",
-                    end_step_label(step)
-                )));
+                let message = format!("{} 失败：{error}", end_step_label(step));
+                app.state.class_error = Some(message.clone());
+                app.state.push_message(UiMessage::Error(message));
                 return Task::none();
             }
             if step == EndStep::StopNetworkGuard {
@@ -802,6 +807,7 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 run.finished()
             };
             return if finished {
+                let was_active = app.state.class_active;
                 app.state.class_active = false;
                 app.ops.config.class_active = false;
                 app.state.class_run = None;
@@ -809,8 +815,14 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 app.state.class_error = None;
                 app.refresh_replace_status();
                 if app.save_config() {
-                    app.state
-                        .push_message(UiMessage::Toast("已结束上课".into()));
+                    app.state.push_message(UiMessage::Toast(
+                        if was_active {
+                            "已结束上课"
+                        } else {
+                            "已放弃本次上课"
+                        }
+                        .into(),
+                    ));
                 }
                 Task::none()
             } else {
