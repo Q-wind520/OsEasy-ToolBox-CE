@@ -6,14 +6,17 @@ use iced::widget::image::Handle;
 use iced::widget::{button, column, container, image, row, scrollable, stack, text, Column, Row};
 use iced::{ContentFit, Element, Length, Task, Theme};
 use toolbox_core::{
-    default_config_path, Config, DllResult, Ops, Platform, Result, ScriptKind, ServiceStatus,
-    SCRIPT_DIR,
+    default_config_path, end_steps, start_steps, ClassRun, ClassSnapshot, ClassStep,
+    ClassStepOutcome, Config, DllResult, EndRun, EndStep, Ops, Platform, Result, ScriptKind,
+    ServiceStatus, SCRIPT_DIR,
 };
 use toolbox_sys::dll::dll_functions;
 use toolbox_sys::WinPlatform;
 
-use crate::pages::{about, appearance, broadcast, command, dll, other, process, service_label};
-use crate::state::{AppState, UiMessage};
+use crate::pages::{
+    about, appearance, broadcast, command, dll, home, other, process, service_label,
+};
+use crate::state::{AppState, UiMessage, ViewMode};
 
 const TABS: [&str; 7] = [
     "进程管理",
@@ -28,6 +31,53 @@ const TABS: [&str; 7] = [
 const AUTODESK_DLL: &str = r"C:\Program Files\Autodesk\Autodesk Sync\AdSyncNamespace.dll";
 const AUTODESK_BACKUP: &str = r"C:\Program Files\Autodesk\Autodesk Sync\AdSyncNamespace.dll.bak";
 const GITHUB_URL: &str = "https://github.com/ZiHaoSaMa66/OsEasy-ToolBox";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClassButton {
+    Start,
+    End,
+    Busy,
+}
+
+fn class_button_action(state: &AppState) -> ClassButton {
+    if state.class_run.as_ref().is_some_and(|run| !run.finished()) {
+        return ClassButton::Busy;
+    }
+    if state
+        .end_run
+        .as_ref()
+        .is_some_and(|run| run.failed_step().is_none())
+    {
+        return ClassButton::Busy;
+    }
+    if state.class_active {
+        ClassButton::End
+    } else {
+        ClassButton::Start
+    }
+}
+
+fn can_start(state: &AppState) -> bool {
+    state.class_options.any()
+}
+
+fn class_step_label(step: ClassStep) -> &'static str {
+    match step {
+        ClassStep::StopService => "停止根服务",
+        ClassStep::UnlockNetwork => "解锁网络",
+        ClassStep::ReplaceScreenRender => "替换 ScreenRender",
+        ClassStep::SuspendStudent => "挂起学生端",
+    }
+}
+
+fn end_step_label(step: EndStep) -> &'static str {
+    match step {
+        EndStep::StopNetworkGuard => "停止网络守护",
+        EndStep::RestoreScreenRender => "还原 ScreenRender",
+        EndStep::StartService => "启动根服务",
+        EndStep::RestoreStudent => "恢复学生端",
+    }
+}
 
 pub struct ToolboxApp {
     state: AppState,
@@ -159,6 +209,50 @@ impl ToolboxApp {
     }
 }
 
+fn dispatch_class_step(app: &mut ToolboxApp) -> Task<UiMessage> {
+    let Some(step) = app
+        .state
+        .class_run
+        .as_mut()
+        .and_then(|run| run.begin_current())
+    else {
+        return Task::none();
+    };
+    let platform = app.ops.platform;
+    let config = app.ops.config.clone();
+    let helper = ToolboxApp::helper_source();
+    Task::perform(
+        async move {
+            Ops { platform, config }
+                .run_class_step(step, helper.as_deref())
+                .map_err(|error| error.to_string())
+        },
+        move |outcome| UiMessage::ClassStepFinished { step, outcome },
+    )
+}
+
+fn dispatch_end_step(app: &mut ToolboxApp) -> Task<UiMessage> {
+    let Some(step) = app
+        .state
+        .end_run
+        .as_mut()
+        .and_then(|run| run.begin_current())
+    else {
+        return Task::none();
+    };
+    let platform = app.ops.platform;
+    let config = app.ops.config.clone();
+    let guard = app.state.net_guard_pid;
+    Task::perform(
+        async move {
+            Ops { platform, config }
+                .run_end_step(step, guard)
+                .map_err(|error| error.to_string())
+        },
+        move |outcome| UiMessage::EndStepFinished { step, outcome },
+    )
+}
+
 fn system_font_or_warn(state: &mut AppState) -> Option<(Cow<'static, [u8]>, Font)> {
     let font = crate::theme::default_cjk_font();
     if font.is_none() {
@@ -277,14 +371,8 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             app.report(outcome, "学生端已恢复");
         }
         UiMessage::StartStudent => {
-            let exe =
-                Path::new(&app.ops.config.student_path).join(&app.ops.config.student_exe_name);
-            match std::process::Command::new(exe).spawn() {
-                Ok(_) => app
-                    .state
-                    .push_message(UiMessage::Toast("学生端已启动".into())),
-                Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
-            }
+            let outcome = app.ops.start_student();
+            app.report(outcome, "学生端已启动");
         }
         UiMessage::RegisterStickyKey => {
             let outcome = app.ops.register_sticky_key(ScriptKind::K);
@@ -574,29 +662,183 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
                 Err(error) => app.state.push_message(UiMessage::Error(error.to_string())),
             }
         }
-        // Wired up by the home page task.
-        _ => {}
+        UiMessage::ShowHome => {
+            app.state.view = ViewMode::Home;
+        }
+        UiMessage::ShowAdvanced => {
+            app.state.view = ViewMode::Advanced;
+        }
+        UiMessage::ToggleClassOption(step, on) => {
+            if class_button_action(&app.state) == ClassButton::Start {
+                app.state.class_options.set(step, on);
+                app.ops.config.class_options = app.state.class_options;
+                app.save_config();
+            }
+        }
+        UiMessage::StartClass => {
+            if app
+                .state
+                .class_run
+                .as_ref()
+                .is_some_and(|run| run.failed_step().is_some())
+            {
+                app.state.class_error = None;
+                return dispatch_class_step(app);
+            }
+            if !can_start(&app.state) {
+                app.state
+                    .push_message(UiMessage::Error("请至少选择一个上课步骤".into()));
+                return Task::none();
+            }
+            if app.state.class_active {
+                return Task::none();
+            }
+            app.state.class_error = None;
+            app.state.end_run = None;
+            app.state.class_run = Some(ClassRun::new(start_steps(app.state.class_options)));
+            return dispatch_class_step(app);
+        }
+        UiMessage::ClassStepFinished { step, outcome } => {
+            let is_current = app
+                .state
+                .class_run
+                .as_ref()
+                .is_some_and(|run| run.current() == Some(step));
+            if !is_current {
+                return Task::none();
+            }
+            let guard = match outcome {
+                Ok(ClassStepOutcome::GuardStarted(pid)) => Some(pid),
+                Ok(ClassStepOutcome::Done) => None,
+                Err(error) => {
+                    if let Some(run) = app.state.class_run.as_mut() {
+                        run.fail_current();
+                    }
+                    app.state.class_error = Some(error.clone());
+                    app.state.push_message(UiMessage::Error(format!(
+                        "{} 失败：{error}",
+                        class_step_label(step)
+                    )));
+                    return Task::none();
+                }
+            };
+            if let Some(pid) = guard {
+                app.state.net_guard_pid = Some(pid);
+                app.persist_guard_pids();
+            }
+            let finished = {
+                let Some(run) = app.state.class_run.as_mut() else {
+                    return Task::none();
+                };
+                run.complete_current();
+                run.finished()
+            };
+            return if finished {
+                app.state.class_active = true;
+                app.ops.config.class_active = true;
+                app.refresh_replace_status();
+                if app.save_config() {
+                    app.state
+                        .push_message(UiMessage::Toast("上课准备完成".into()));
+                }
+                Task::none()
+            } else {
+                dispatch_class_step(app)
+            };
+        }
+        UiMessage::EndClass => {
+            if app
+                .state
+                .end_run
+                .as_ref()
+                .is_some_and(|run| run.failed_step().is_some())
+            {
+                app.state.class_error = None;
+                return dispatch_end_step(app);
+            }
+            let service_running = matches!(
+                app.ops.platform.service_status("MMPC"),
+                Ok(ServiceStatus::Running)
+            );
+            app.refresh_replace_status();
+            let snapshot = ClassSnapshot {
+                net_guard_active: app.state.net_guard_pid.is_some(),
+                screenrender_replaced: app.state.replace_installed,
+                service_running,
+            };
+            app.state.class_error = None;
+            app.state.end_run = Some(EndRun::new(end_steps(snapshot)));
+            return dispatch_end_step(app);
+        }
+        UiMessage::EndStepFinished { step, outcome } => {
+            let is_current = app
+                .state
+                .end_run
+                .as_ref()
+                .is_some_and(|run| run.current() == Some(step));
+            if !is_current {
+                return Task::none();
+            }
+            if let Err(error) = outcome {
+                if let Some(run) = app.state.end_run.as_mut() {
+                    run.fail_current();
+                }
+                app.state.class_error = Some(error.clone());
+                app.state.push_message(UiMessage::Error(format!(
+                    "{} 失败：{error}",
+                    end_step_label(step)
+                )));
+                return Task::none();
+            }
+            if step == EndStep::StopNetworkGuard {
+                app.state.net_guard_pid = None;
+                app.persist_guard_pids();
+            }
+            let finished = {
+                let Some(run) = app.state.end_run.as_mut() else {
+                    return Task::none();
+                };
+                run.complete_current();
+                run.finished()
+            };
+            return if finished {
+                app.state.class_active = false;
+                app.ops.config.class_active = false;
+                app.state.class_run = None;
+                app.state.end_run = None;
+                app.state.class_error = None;
+                app.refresh_replace_status();
+                if app.save_config() {
+                    app.state
+                        .push_message(UiMessage::Toast("已结束上课".into()));
+                }
+                Task::none()
+            } else {
+                dispatch_end_step(app)
+            };
+        }
     }
     Task::none()
 }
 
 fn view(app: &ToolboxApp) -> Element<'_, UiMessage> {
-    let tab_buttons: Vec<Element<'_, UiMessage>> = TABS
-        .iter()
-        .enumerate()
-        .map(|(index, label)| {
-            let selected = app.selected == index;
-            button(*label)
-                .on_press(UiMessage::SelectTab(index))
-                .style(if selected {
-                    button::primary
-                } else {
-                    button::secondary
-                })
-                .into()
-        })
-        .collect();
-    let tabs = Row::with_children(tab_buttons).spacing(4).wrap();
+    let switch = row![
+        button("上课")
+            .on_press(UiMessage::ShowHome)
+            .style(if app.state.view == ViewMode::Home {
+                button::primary
+            } else {
+                button::secondary
+            }),
+        button("高级").on_press(UiMessage::ShowAdvanced).style(
+            if app.state.view == ViewMode::Advanced {
+                button::primary
+            } else {
+                button::secondary
+            }
+        ),
+    ]
+    .spacing(4);
 
     let toast: Element<'_, UiMessage> = match &app.state.toast {
         Some(message) => container(
@@ -614,9 +856,34 @@ fn view(app: &ToolboxApp) -> Element<'_, UiMessage> {
         None => text("").into(),
     };
 
-    let page = scrollable(app.page())
-        .height(Length::Fill)
-        .width(Length::Fill);
+    let content: Element<'_, UiMessage> = match app.state.view {
+        ViewMode::Home => scrollable(home::view(&app.state))
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into(),
+        ViewMode::Advanced => {
+            let tab_buttons: Vec<Element<'_, UiMessage>> = TABS
+                .iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    let selected = app.selected == index;
+                    button(*label)
+                        .on_press(UiMessage::SelectTab(index))
+                        .style(if selected {
+                            button::primary
+                        } else {
+                            button::secondary
+                        })
+                        .into()
+                })
+                .collect();
+            let tabs = Row::with_children(tab_buttons).spacing(4).wrap();
+            let page = scrollable(app.page())
+                .height(Length::Fill)
+                .width(Length::Fill);
+            column![tabs, page].spacing(8).into()
+        }
+    };
 
     let log_section: Element<'_, UiMessage> = if app.state.logs_open {
         let lines: Vec<Element<'_, UiMessage>> = app
@@ -648,7 +915,7 @@ fn view(app: &ToolboxApp) -> Element<'_, UiMessage> {
         button("展开日志").on_press(UiMessage::ToggleLogs).into()
     };
 
-    let main = column![tabs, toast, page, log_section]
+    let main = column![switch, toast, content, log_section]
         .spacing(8)
         .padding(12)
         .width(Length::Fill)
@@ -700,7 +967,9 @@ fn view(app: &ToolboxApp) -> Element<'_, UiMessage> {
 mod tests {
     use std::path::Path;
 
-    use crate::app::ToolboxApp;
+    use crate::app::{can_start, class_button_action, ClassButton, ToolboxApp};
+    use crate::state::AppState;
+    use toolbox_core::{ClassOptions, ClassRun, ClassStep, Config};
 
     #[test]
     fn helper_source_points_next_to_the_running_executable() {
@@ -721,5 +990,27 @@ mod tests {
             }
             None => panic!("current exe has no parent directory"),
         }
+    }
+
+    #[test]
+    fn class_button_action_follows_active_state() {
+        let mut state = AppState::new(vec![], &Config::default());
+        assert_eq!(class_button_action(&state), ClassButton::Start);
+        state.class_active = true;
+        assert_eq!(class_button_action(&state), ClassButton::End);
+        state.class_run = Some(ClassRun::new(vec![ClassStep::StopService]));
+        assert_eq!(class_button_action(&state), ClassButton::Busy);
+    }
+
+    #[test]
+    fn empty_options_cannot_start_a_class() {
+        let mut state = AppState::new(vec![], &Config::default());
+        state.class_options = ClassOptions {
+            stop_service: false,
+            unlock_network: false,
+            replace_screenrender: false,
+            suspend_student: false,
+        };
+        assert!(!can_start(&state));
     }
 }
