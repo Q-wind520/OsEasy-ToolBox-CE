@@ -1,10 +1,18 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::class::{ClassStep, EndStep};
 use crate::{
     script_content, script_file_name, Config, Platform, Result, ScriptKind, ServiceStatus,
     ToolError, SCRIPT_DIR,
 };
+
+/// What a successful class step reports back to the state machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClassStepOutcome {
+    Done,
+    GuardStarted(u32),
+}
 
 pub struct Ops<P: Platform> {
     pub platform: P,
@@ -165,6 +173,87 @@ impl<P: Platform> Ops<P> {
         self.platform.resume_process(&self.config.student_exe_name)
     }
 
+    pub fn start_student(&self) -> Result<()> {
+        let path = self.config.student_path.join(&self.config.student_exe_name);
+        self.platform.start_process(&path)
+    }
+
+    /// Resumes a suspended student client, or starts it when it is not
+    /// running at all.
+    pub fn restore_student(&self) -> Result<()> {
+        if self.platform.process_exists(&self.config.student_exe_name) {
+            self.resume_student()
+        } else {
+            self.start_student()
+        }
+    }
+
+    pub fn run_class_step(
+        &self,
+        step: ClassStep,
+        helper: Option<&Path>,
+    ) -> Result<ClassStepOutcome> {
+        match step {
+            ClassStep::StopService => {
+                match self.platform.service_status("MMPC")? {
+                    ServiceStatus::Running => self.platform.set_service("MMPC", false)?,
+                    ServiceStatus::Pending => return Err(ToolError::ServiceRunning("MMPC")),
+                    ServiceStatus::Stopped | ServiceStatus::NotFound => {}
+                }
+                Ok(ClassStepOutcome::Done)
+            }
+            ClassStep::UnlockNetwork => match self.config.net_guard_pid {
+                Some(pid) => Ok(ClassStepOutcome::GuardStarted(pid)),
+                None => self
+                    .stop_network_control()
+                    .map(ClassStepOutcome::GuardStarted),
+            },
+            ClassStep::ReplaceScreenRender => {
+                if self
+                    .platform
+                    .file_exists(&self.config.student_path.join("ScreenRender_Y.exe"))
+                {
+                    return Ok(ClassStepOutcome::Done);
+                }
+                let helper = helper
+                    .ok_or_else(|| ToolError::FileMissing("ScreenRender_Helper.exe".into()))?;
+                self.replace_screenrender(helper)?;
+                Ok(ClassStepOutcome::Done)
+            }
+            ClassStep::SuspendStudent => {
+                self.suspend_student()?;
+                Ok(ClassStepOutcome::Done)
+            }
+        }
+    }
+
+    pub fn run_end_step(&self, step: EndStep, net_guard_pid: Option<u32>) -> Result<()> {
+        match step {
+            EndStep::StopNetworkGuard => match net_guard_pid {
+                Some(pid) => self.stop_job(pid),
+                None => Ok(()),
+            },
+            EndStep::RestoreScreenRender => {
+                if self
+                    .platform
+                    .file_exists(&self.config.student_path.join("ScreenRender_Y.exe"))
+                {
+                    self.restore_screenrender()?;
+                }
+                Ok(())
+            }
+            EndStep::StartService => {
+                match self.platform.service_status("MMPC")? {
+                    ServiceStatus::Stopped => self.platform.set_service("MMPC", true)?,
+                    ServiceStatus::Pending => return Err(ToolError::ServiceRunning("MMPC")),
+                    ServiceStatus::Running | ServiceStatus::NotFound => {}
+                }
+                Ok(())
+            }
+            EndStep::RestoreStudent => self.restore_student(),
+        }
+    }
+
     pub fn replace_screenrender(&self, helper_source: &Path) -> Result<()> {
         match self.platform.service_status("MMPC")? {
             ServiceStatus::Running | ServiceStatus::Pending => {
@@ -269,6 +358,8 @@ mod tests {
     use std::cell::RefCell;
     use std::path::Path;
 
+    use crate::class::{ClassStep, EndStep};
+    use crate::ops::ClassStepOutcome;
     use crate::{
         Config, DllFunc, DllResult, Platform, Result, ScriptKind, ServiceStatus, ToolError,
     };
@@ -289,6 +380,8 @@ mod tests {
         alive_hosts: Vec<u32>,
         fail_service_on: Option<String>,
         fail_rename_on: RefCell<Option<String>>,
+        student_running: bool,
+        started_processes: RefCell<Vec<std::path::PathBuf>>,
     }
 
     impl MockPlatform {
@@ -331,6 +424,17 @@ mod tests {
         }
         fn terminate_process(&self, name: &str) -> Result<()> {
             self.calls.borrow_mut().push(format!("terminate:{name}"));
+            Ok(())
+        }
+        fn process_exists(&self, name: &str) -> bool {
+            self.calls.borrow_mut().push(format!("exists:{name}"));
+            self.student_running
+        }
+        fn start_process(&self, path: &Path) -> Result<()> {
+            self.calls
+                .borrow_mut()
+                .push(format!("start:{}", path.display()));
+            self.started_processes.borrow_mut().push(path.to_path_buf());
             Ok(())
         }
         fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()> {
@@ -978,5 +1082,250 @@ mod tests {
         assert!(first);
         assert!(!second);
         assert!(ops.config.first_launch_time.is_some());
+    }
+
+    #[test]
+    fn run_class_step_skips_stop_when_the_service_is_already_stopped() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Stopped,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let outcome = ops
+            .run_class_step(ClassStep::StopService, None)
+            .unwrap_or_else(|error| panic!("step failed: {error}"));
+        assert!(matches!(outcome, ClassStepOutcome::Done));
+        assert!(!ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("service:")));
+    }
+
+    #[test]
+    fn run_class_step_stops_a_running_service() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Running,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        ops.run_class_step(ClassStep::StopService, None)
+            .unwrap_or_else(|error| panic!("step failed: {error}"));
+        assert!(ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call == "service:MMPC:false"));
+    }
+
+    #[test]
+    fn run_class_step_refuses_while_the_service_is_pending() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Pending,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.run_class_step(ClassStep::StopService, None);
+        assert!(
+            matches!(result, Err(ToolError::ServiceRunning("MMPC"))),
+            "{result:?}"
+        );
+        assert!(!ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("service:")));
+    }
+
+    #[test]
+    fn run_class_step_returns_the_existing_guard_pid_without_spawning_again() {
+        let platform = MockPlatform::default();
+        let mut ops = ops(platform);
+        ops.config.net_guard_pid = Some(77);
+        let outcome = ops
+            .run_class_step(ClassStep::UnlockNetwork, None)
+            .unwrap_or_else(|error| panic!("step failed: {error}"));
+        assert!(matches!(outcome, ClassStepOutcome::GuardStarted(77)));
+        assert!(!ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("spawn:")));
+    }
+
+    #[test]
+    fn run_class_step_skips_replace_when_a_backup_exists() {
+        let platform = MockPlatform {
+            backup_exists: true,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        ops.run_class_step(ClassStep::ReplaceScreenRender, None)
+            .unwrap_or_else(|error| panic!("step failed: {error}"));
+        assert!(!ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("rename:")));
+    }
+
+    #[test]
+    fn run_class_step_requires_a_helper_when_not_replaced() {
+        let ops = ops(MockPlatform::default());
+        let result = ops.run_class_step(ClassStep::ReplaceScreenRender, None);
+        assert!(
+            matches!(result, Err(ToolError::FileMissing(_))),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn run_class_step_replace_fails_while_the_service_is_running() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Running,
+            helper_exists: true,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.run_class_step(
+            ClassStep::ReplaceScreenRender,
+            Some(Path::new(r"C:\tmp\ScreenRender_Helper.exe")),
+        );
+        assert!(
+            matches!(result, Err(ToolError::ServiceRunning("MMPC"))),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn run_class_step_unlock_failure_does_not_leave_a_guard() {
+        let platform = MockPlatform {
+            fail_service_on: Some("OeNetlimit".into()),
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.run_class_step(ClassStep::UnlockNetwork, None);
+        assert!(result.is_err(), "{result:?}");
+        let pid = ops.platform.spawned.borrow()[0].1;
+        assert_eq!(ops.platform.terminated.borrow().as_slice(), [pid]);
+    }
+
+    #[test]
+    fn run_end_step_skips_missing_guard_and_backup() {
+        let ops = ops(MockPlatform::default());
+        ops.run_end_step(EndStep::StopNetworkGuard, None)
+            .unwrap_or_else(|error| panic!("guard step failed: {error}"));
+        ops.run_end_step(EndStep::RestoreScreenRender, None)
+            .unwrap_or_else(|error| panic!("restore step failed: {error}"));
+        let calls = ops.platform.calls();
+        assert!(
+            !calls.iter().any(|call| call.starts_with("kill:")),
+            "{calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|call| call.starts_with("rename:")),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn run_end_step_stops_the_given_guard() {
+        let ops = ops(MockPlatform::default());
+        ops.run_end_step(EndStep::StopNetworkGuard, Some(77))
+            .unwrap_or_else(|error| panic!("guard step failed: {error}"));
+        assert_eq!(ops.platform.terminated.borrow().as_slice(), [77]);
+    }
+
+    #[test]
+    fn run_end_step_restores_screenrender_when_a_backup_exists() {
+        let platform = MockPlatform {
+            backup_exists: true,
+            original_exists: true,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        ops.run_end_step(EndStep::RestoreScreenRender, None)
+            .unwrap_or_else(|error| panic!("restore step failed: {error}"));
+        assert!(ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("rename:")));
+    }
+
+    #[test]
+    fn run_end_step_starts_a_stopped_service() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Stopped,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        ops.run_end_step(EndStep::StartService, None)
+            .unwrap_or_else(|error| panic!("start step failed: {error}"));
+        assert!(ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call == "service:MMPC:true"));
+    }
+
+    #[test]
+    fn run_end_step_leaves_a_running_service_alone() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Running,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        ops.run_end_step(EndStep::StartService, None)
+            .unwrap_or_else(|error| panic!("start step failed: {error}"));
+        assert!(!ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("service:")));
+    }
+
+    #[test]
+    fn run_end_step_refuses_to_start_a_pending_service() {
+        let platform = MockPlatform {
+            status: ServiceStatus::Pending,
+            ..Default::default()
+        };
+        let ops = ops(platform);
+        let result = ops.run_end_step(EndStep::StartService, None);
+        assert!(
+            matches!(result, Err(ToolError::ServiceRunning("MMPC"))),
+            "{result:?}"
+        );
+        assert!(!ops
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("service:")));
+    }
+
+    #[test]
+    fn restore_student_resumes_when_running_and_starts_when_missing() {
+        let running = ops(MockPlatform {
+            student_running: true,
+            ..Default::default()
+        });
+        running
+            .restore_student()
+            .unwrap_or_else(|error| panic!("resume failed: {error}"));
+        assert!(running
+            .platform
+            .calls()
+            .iter()
+            .any(|call| call == "resume:Student.exe"));
+
+        let missing = ops(MockPlatform {
+            student_running: false,
+            ..Default::default()
+        });
+        missing
+            .restore_student()
+            .unwrap_or_else(|error| panic!("start failed: {error}"));
+        assert_eq!(missing.platform.started_processes.borrow().len(), 1);
     }
 }

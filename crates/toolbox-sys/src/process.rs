@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use toolbox_core::Result;
 use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -75,6 +77,15 @@ pub fn resume_process(name: &str) -> Result<()> {
     if let Some(pid) = find_pid(name)? {
         change_threads(pid, false)?;
     }
+    Ok(())
+}
+
+pub fn process_exists(name: &str) -> bool {
+    matches!(find_pid(name), Ok(Some(_)))
+}
+
+pub fn start_process(path: &Path) -> Result<()> {
+    std::process::Command::new(path).spawn()?;
     Ok(())
 }
 
