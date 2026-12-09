@@ -38,6 +38,20 @@ fn find_pid(name: &str) -> Result<Option<u32>> {
     }
 }
 
+/// Windows caps a thread's suspend count at `MAXIMUM_SUSPEND_COUNT` (127).
+const MAXIMUM_SUSPEND_COUNT: u32 = 127;
+
+/// Resumes a thread until its previous suspend count reaches zero. The hard
+/// cap keeps a count that another process keeps raising from hanging the UI.
+fn drain_suspend(mut resume: impl FnMut() -> u32) {
+    for _ in 0..=MAXIMUM_SUSPEND_COUNT {
+        match resume() {
+            0 | u32::MAX => return,
+            _ => {}
+        }
+    }
+}
+
 fn change_threads(pid: u32, suspend: bool) -> Result<()> {
     unsafe {
         // SAFETY: 线程句柄来自 OpenThread，调用 SuspendThread/ResumeThread 后立即关闭。
@@ -58,12 +72,7 @@ fn change_threads(pid: u32, suspend: bool) -> Result<()> {
                         // (partial retry or the Advanced page). Resume until
                         // the previous count reaches zero so one restore
                         // always wakes the process.
-                        loop {
-                            let previous = ResumeThread(thread);
-                            if previous == 0 || previous == u32::MAX {
-                                break;
-                            }
-                        }
+                        drain_suspend(|| ResumeThread(thread));
                     }
                     let _ = CloseHandle(thread);
                 }
@@ -162,4 +171,45 @@ pub fn terminate_process(name: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{drain_suspend, MAXIMUM_SUSPEND_COUNT};
+
+    #[test]
+    fn drain_suspend_resumes_until_the_previous_count_is_zero() {
+        for start in [0u32, 1, 2, MAXIMUM_SUSPEND_COUNT] {
+            let mut remaining = start;
+            let mut calls = 0u32;
+            drain_suspend(|| {
+                calls += 1;
+                if remaining == 0 {
+                    0
+                } else {
+                    remaining -= 1;
+                    remaining + 1
+                }
+            });
+            assert_eq!(remaining, 0);
+            assert_eq!(calls, start + 1);
+        }
+    }
+
+    #[test]
+    fn drain_suspend_stops_on_error_and_at_the_cap() {
+        let mut calls = 0u32;
+        drain_suspend(|| {
+            calls += 1;
+            u32::MAX
+        });
+        assert_eq!(calls, 1);
+
+        let mut calls = 0u32;
+        drain_suspend(|| {
+            calls += 1;
+            1
+        });
+        assert_eq!(calls, MAXIMUM_SUSPEND_COUNT + 1);
+    }
 }

@@ -57,8 +57,39 @@ fn class_button_action(state: &AppState) -> ClassButton {
     }
 }
 
-fn can_start(state: &AppState) -> bool {
-    state.class_options.any()
+/// What a class button press should do, after all in-flight and retry
+/// guards are applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClassAction {
+    Begin,
+    Retry,
+    Ignore,
+}
+
+fn start_action(state: &AppState) -> ClassAction {
+    if state.end_run.is_some() {
+        return ClassAction::Ignore;
+    }
+    if state.class_step_failed() {
+        return ClassAction::Retry;
+    }
+    if state.start_in_flight() || state.class_active || !state.class_options.any() {
+        return ClassAction::Ignore;
+    }
+    ClassAction::Begin
+}
+
+fn end_action(state: &AppState) -> ClassAction {
+    if state.end_step_failed() {
+        return ClassAction::Retry;
+    }
+    if state.end_run.is_some() || state.start_in_flight() {
+        return ClassAction::Ignore;
+    }
+    if !state.class_active && !state.class_step_failed() {
+        return ClassAction::Ignore;
+    }
+    ClassAction::Begin
 }
 
 fn class_step_label(step: ClassStep) -> &'static str {
@@ -676,28 +707,18 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             }
         }
         UiMessage::StartClass => {
-            // An end run owns the machine until it finishes or is retried.
-            if app.state.end_run.is_some() {
-                return Task::none();
+            return match start_action(&app.state) {
+                ClassAction::Ignore => Task::none(),
+                ClassAction::Retry => {
+                    app.state.class_error = None;
+                    dispatch_class_step(app)
+                }
+                ClassAction::Begin => {
+                    app.state.class_error = None;
+                    app.state.class_run = Some(ClassRun::new(start_steps(app.state.class_options)));
+                    dispatch_class_step(app)
+                }
             }
-            if app.state.class_step_failed() {
-                app.state.class_error = None;
-                return dispatch_class_step(app);
-            }
-            // A duplicate click while the run is in flight must not replace
-            // the run and execute the first step twice.
-            if app.state.start_in_flight() {
-                return Task::none();
-            }
-            if !can_start(&app.state) {
-                return Task::none();
-            }
-            if app.state.class_active {
-                return Task::none();
-            }
-            app.state.class_error = None;
-            app.state.class_run = Some(ClassRun::new(start_steps(app.state.class_options)));
-            return dispatch_class_step(app);
         }
         UiMessage::ClassStepFinished { step, outcome } => {
             let is_current = app
@@ -746,36 +767,28 @@ fn update(app: &mut ToolboxApp, message: UiMessage) -> Task<UiMessage> {
             };
         }
         UiMessage::EndClass => {
-            if app.state.end_step_failed() {
-                app.state.class_error = None;
-                return dispatch_end_step(app);
+            return match end_action(&app.state) {
+                ClassAction::Ignore => Task::none(),
+                ClassAction::Retry => {
+                    app.state.class_error = None;
+                    dispatch_end_step(app)
+                }
+                ClassAction::Begin => {
+                    let service_running = matches!(
+                        app.ops.platform.service_status("MMPC"),
+                        Ok(ServiceStatus::Running)
+                    );
+                    app.refresh_replace_status();
+                    let snapshot = ClassSnapshot {
+                        net_guard_active: app.state.net_guard_pid.is_some(),
+                        screenrender_replaced: app.state.replace_installed,
+                        service_running,
+                    };
+                    app.state.class_error = None;
+                    app.state.end_run = Some(EndRun::new(end_steps(snapshot)));
+                    dispatch_end_step(app)
+                }
             }
-            // Do not replace an end run that is still executing.
-            if app.state.end_run.is_some() {
-                return Task::none();
-            }
-            // A start step is executing; wait for it to finish or fail.
-            if app.state.start_in_flight() {
-                return Task::none();
-            }
-            // Ending is only meaningful for an active session, or as the
-            // rollback offered after a start step failed.
-            if !app.state.class_active && !app.state.class_step_failed() {
-                return Task::none();
-            }
-            let service_running = matches!(
-                app.ops.platform.service_status("MMPC"),
-                Ok(ServiceStatus::Running)
-            );
-            app.refresh_replace_status();
-            let snapshot = ClassSnapshot {
-                net_guard_active: app.state.net_guard_pid.is_some(),
-                screenrender_replaced: app.state.replace_installed,
-                service_running,
-            };
-            app.state.class_error = None;
-            app.state.end_run = Some(EndRun::new(end_steps(snapshot)));
-            return dispatch_end_step(app);
         }
         UiMessage::EndStepFinished { step, outcome } => {
             let is_current = app
@@ -979,9 +992,11 @@ fn view(app: &ToolboxApp) -> Element<'_, UiMessage> {
 mod tests {
     use std::path::Path;
 
-    use crate::app::{can_start, class_button_action, ClassButton, ToolboxApp};
+    use crate::app::{
+        class_button_action, end_action, start_action, ClassAction, ClassButton, ToolboxApp,
+    };
     use crate::state::AppState;
-    use toolbox_core::{ClassOptions, ClassRun, ClassStep, Config};
+    use toolbox_core::{ClassOptions, ClassRun, ClassStep, Config, EndRun, EndStep};
 
     #[test]
     fn helper_source_points_next_to_the_running_executable() {
@@ -1023,6 +1038,56 @@ mod tests {
             replace_screenrender: false,
             suspend_student: false,
         };
-        assert!(!can_start(&state));
+        assert_eq!(start_action(&state), ClassAction::Ignore);
+    }
+
+    #[test]
+    fn start_action_covers_idle_running_failed_and_ending() {
+        let mut state = AppState::new(vec![], &Config::default());
+        assert_eq!(start_action(&state), ClassAction::Begin);
+
+        state.class_active = true;
+        assert_eq!(start_action(&state), ClassAction::Ignore);
+        state.class_active = false;
+
+        state.class_run = Some(ClassRun::new(vec![ClassStep::StopService]));
+        assert_eq!(start_action(&state), ClassAction::Ignore);
+        if let Some(run) = state.class_run.as_mut() {
+            run.begin_current();
+        }
+        assert_eq!(start_action(&state), ClassAction::Ignore);
+        if let Some(run) = state.class_run.as_mut() {
+            run.fail_current();
+        }
+        assert_eq!(start_action(&state), ClassAction::Retry);
+
+        state.end_run = Some(EndRun::new(vec![EndStep::RestoreStudent]));
+        assert_eq!(start_action(&state), ClassAction::Ignore);
+    }
+
+    #[test]
+    fn end_action_covers_idle_running_failed_and_rollback() {
+        let mut state = AppState::new(vec![], &Config::default());
+        assert_eq!(end_action(&state), ClassAction::Ignore);
+
+        state.class_active = true;
+        assert_eq!(end_action(&state), ClassAction::Begin);
+        state.class_active = false;
+
+        state.class_run = Some(ClassRun::new(vec![ClassStep::StopService]));
+        assert_eq!(end_action(&state), ClassAction::Ignore);
+        if let Some(run) = state.class_run.as_mut() {
+            run.begin_current();
+            run.fail_current();
+        }
+        assert_eq!(end_action(&state), ClassAction::Begin);
+
+        state.end_run = Some(EndRun::new(vec![EndStep::RestoreStudent]));
+        assert_eq!(end_action(&state), ClassAction::Ignore);
+        if let Some(run) = state.end_run.as_mut() {
+            run.begin_current();
+            run.fail_current();
+        }
+        assert_eq!(end_action(&state), ClassAction::Retry);
     }
 }
