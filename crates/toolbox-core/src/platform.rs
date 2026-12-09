@@ -36,6 +36,10 @@ pub trait Platform {
     fn suspend_process(&self, name: &str) -> Result<()>;
     fn resume_process(&self, name: &str) -> Result<()>;
     fn terminate_process(&self, name: &str) -> Result<()>;
+    /// True when a process with this image name is running.
+    fn process_exists(&self, name: &str) -> bool;
+    /// Starts a program and returns immediately.
+    fn start_process(&self, path: &Path) -> Result<()>;
     /// Writes a `REG_SZ` value under `HKEY_LOCAL_MACHINE`; `key` is the
     /// subkey relative to the root and must not start with `HKLM\`.
     fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()>;

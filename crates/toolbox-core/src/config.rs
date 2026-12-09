@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Result, ToolError};
+use crate::{ClassOptions, Result, ToolError};
 
 pub const DEFAULT_STUDENT_PATH: &str =
     r"C:\Program Files (x86)\Os-Easy\os-easy multicast teaching system\";
@@ -45,6 +45,10 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub net_guard_pid: Option<u32>,
+    #[serde(default, rename = "classOptions")]
+    pub class_options: ClassOptions,
+    #[serde(default, rename = "classActive")]
+    pub class_active: bool,
 }
 
 impl Default for Config {
@@ -61,6 +65,8 @@ impl Default for Config {
             student_client_ver: None,
             daemon_pid: None,
             net_guard_pid: None,
+            class_options: ClassOptions::default(),
+            class_active: false,
         }
     }
 }
@@ -96,6 +102,8 @@ impl Config {
             student_client_ver: pick_u16(&map, "studentClientVer"),
             daemon_pid: pick_u32(&map, "daemonPid"),
             net_guard_pid: pick_u32(&map, "netGuardPid"),
+            class_options: pick_class_options(&map),
+            class_active: pick_bool(&map, "classActive").unwrap_or(false),
         })
     }
 
@@ -159,6 +167,20 @@ fn pick_bool(map: &Map<String, Value>, key: &str) -> Option<bool> {
         Some(Value::Number(n)) => n.as_i64().map(|v| v != 0),
         Some(Value::String(s)) => s.parse().ok(),
         _ => None,
+    }
+}
+
+fn pick_class_options(map: &Map<String, Value>) -> ClassOptions {
+    let defaults = ClassOptions::default();
+    let Some(Value::Object(options)) = map.get("classOptions") else {
+        return defaults;
+    };
+    ClassOptions {
+        stop_service: pick_bool(options, "stopService").unwrap_or(defaults.stop_service),
+        unlock_network: pick_bool(options, "unlockNetwork").unwrap_or(defaults.unlock_network),
+        replace_screenrender: pick_bool(options, "replaceScreenrender")
+            .unwrap_or(defaults.replace_screenrender),
+        suspend_student: pick_bool(options, "suspendStudent").unwrap_or(defaults.suspend_student),
     }
 }
 
@@ -331,5 +353,59 @@ mod tests {
         assert!(!path.exists());
         assert!(backup.exists());
         let _ = std::fs::remove_file(&backup);
+    }
+
+    use crate::ClassOptions;
+
+    #[test]
+    fn class_options_default_to_all_enabled() {
+        let cfg = match Config::from_legacy_json("{}") {
+            Ok(v) => v,
+            Err(e) => panic!("migration failed: {e}"),
+        };
+        assert!(cfg.class_options.stop_service);
+        assert!(cfg.class_options.unlock_network);
+        assert!(cfg.class_options.replace_screenrender);
+        assert!(cfg.class_options.suspend_student);
+        assert!(!cfg.class_active);
+    }
+
+    #[test]
+    fn class_options_accept_partial_and_integer_values() {
+        let raw = r#"{"classOptions":{"unlockNetwork":0,"suspendStudent":1},"classActive":1}"#;
+        let cfg = match Config::from_legacy_json(raw) {
+            Ok(v) => v,
+            Err(e) => panic!("migration failed: {e}"),
+        };
+        assert!(cfg.class_options.stop_service);
+        assert!(!cfg.class_options.unlock_network);
+        assert!(cfg.class_options.replace_screenrender);
+        assert!(cfg.class_options.suspend_student);
+        assert!(cfg.class_active);
+    }
+
+    #[test]
+    fn class_options_and_active_round_trip() {
+        let path = std::env::temp_dir().join("os-easy-toolbox-class-config.json");
+        let _ = std::fs::remove_file(&path);
+        let cfg = Config {
+            class_options: ClassOptions {
+                unlock_network: false,
+                ..Default::default()
+            },
+            class_active: true,
+            ..Default::default()
+        };
+        match cfg.save(&path) {
+            Ok(()) => {}
+            Err(e) => panic!("save failed: {e}"),
+        }
+        let loaded = match Config::load(&path) {
+            Ok(v) => v,
+            Err(e) => panic!("load failed: {e}"),
+        };
+        let _ = std::fs::remove_file(&path);
+        assert!(!loaded.class_options.unlock_network);
+        assert!(loaded.class_active);
     }
 }

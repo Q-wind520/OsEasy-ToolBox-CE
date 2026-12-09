@@ -2,6 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 pub mod broadcast;
+pub mod class;
 pub mod config;
 pub mod error;
 pub mod ops;
@@ -35,9 +36,13 @@ pub fn student_backup_files() -> [&'static str; 9] {
 }
 
 pub use broadcast::{intercept, parse_log_file, BroadcastCommand, TEMPLATE};
+pub use class::{
+    end_steps, start_steps, ClassOptions, ClassRun, ClassSnapshot, ClassStep, EndRun, EndStep, Run,
+    StepState,
+};
 pub use config::{default_config_path, quarantine_config, Config, DEFAULT_STUDENT_PATH};
 pub use error::{Result, ToolError};
-pub use ops::Ops;
+pub use ops::{ClassStepOutcome, Ops};
 pub use platform::{DllFunc, DllResult, Platform, ServiceStatus};
 pub use scripts::{script_content, script_file_name, script_names, ScriptKind, SCRIPT_DIR};
 pub use student::{default_student_paths, guess_version};

@@ -42,6 +42,12 @@ impl Platform for WinPlatform {
     fn terminate_process(&self, name: &str) -> Result<()> {
         process::terminate_process(name)
     }
+    fn process_exists(&self, name: &str) -> bool {
+        process::process_exists(name)
+    }
+    fn start_process(&self, path: &Path) -> Result<()> {
+        process::start_process(path)
+    }
     fn write_registry_string(&self, key: &str, value_name: &str, value: &str) -> Result<()> {
         registry::write_registry_string(key, value_name, value)
     }
